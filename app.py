@@ -55,9 +55,12 @@ if actor is not None:
 
 sidebar_brand()
 
-system_pages = [st.Page("app_pages/settings.py", title="Settings", icon=":material/settings:")]
+system_pages = []
 if actor is not None and actor.can("users.manage"):
-    system_pages.insert(0, st.Page("app_pages/team.py", title="Team & access", icon=":material/group:"))
+    system_pages.append(st.Page("app_pages/team.py", title="Team & access", icon=":material/group:"))
+if actor is not None and actor.can("system.view"):
+    system_pages.append(st.Page("app_pages/administration.py", title="Administration", icon=":material/settings:"))
+system_pages.append(st.Page("app_pages/account.py", title="My account", icon=":material/account_circle:"))
 
 PAGES = {
     "Workspace": [

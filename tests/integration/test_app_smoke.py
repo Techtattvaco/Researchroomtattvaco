@@ -30,7 +30,7 @@ def _all_markdown(at: AppTest) -> str:
 def test_all_pages_present():
     assert {p.stem for p in PAGE_FILES} == {
         "dashboard", "discovery", "research_studio", "idea_lab",
-        "knowledge_library", "projects", "evidence_centre", "settings", "team",
+        "knowledge_library", "projects", "evidence_centre", "administration", "account", "team",
     }
 
 
@@ -85,14 +85,14 @@ def test_dashboard_empty_workspace_has_no_fabricated_data(migrated_db):
     assert "Nothing waiting for review" in html
 
 
-def test_settings_connection_test_disabled_without_ai_config(migrated_db):
-    at = _run(PAGES_DIR / "settings.py")
+def test_admin_connection_test_disabled_without_ai_config(migrated_db):
+    at = _run(PAGES_DIR / "administration.py")
     [button] = [b for b in at.button if b.label == "Test connection"]
     assert button.disabled
     assert "No AI calls yet" in _all_markdown(at)
 
 
-def test_settings_connection_test_end_to_end_with_fake_client(migrated_db, monkeypatch):
+def test_admin_connection_test_end_to_end_with_fake_client(migrated_db, monkeypatch):
     """Exercises button → service → usage log → UI, with a fake provider."""
     from config import reset_settings_cache
     from integrations.llm import LLMResult, LLMUsage
@@ -109,7 +109,7 @@ def test_settings_connection_test_end_to_end_with_fake_client(migrated_db, monke
     reset_settings_cache()
     monkeypatch.setattr("services.llm_service.build_default_client", lambda settings=None: Fake())
 
-    at = _run(PAGES_DIR / "settings.py")
+    at = _run(PAGES_DIR / "administration.py")
     [button] = [b for b in at.button if b.label == "Test connection"]
     assert not button.disabled
     button.click().run()

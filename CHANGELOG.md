@@ -2,6 +2,15 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.10.2] — 2026-12-01 — Split Settings into My account and Administration
+
+### Changed
+- **Settings showed system details to every role.** It is now two pages:
+  - **My account** (everyone): your profile, what your role allows, a sign-out button, and whether AI assistance is available. It shows no system details.
+  - **Administration** (admins and owners only): system status, AI configuration, connection test, source providers, AI usage, and a new Health checks section.
+- **Enforced in services, not just the UI.** A new `system.view` permission (admin) guards AI usage, registry entries, admin system health and health checks. A researcher calling them directly gets a permission error. `llm_service.ai_status()` tells everyone only whether AI is available, not limit or usage figures.
+- Navigation hides Administration and Team & access from roles that can't use them.
+
 ## [0.10.1] — 2026-12-01 — First deployment to Supabase
 
 ### Fixed

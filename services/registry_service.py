@@ -7,6 +7,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 
+from core.access import requires
 from core.database import session_scope
 from core.models import SourceRegistryEntry
 
@@ -24,6 +25,7 @@ class RegistryEntryView:
     last_checked_at: datetime | None
 
 
+@requires("system.view")
 def registry_entries() -> list[RegistryEntryView]:
     with session_scope() as s:
         return [

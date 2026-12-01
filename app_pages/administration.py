@@ -1,34 +1,35 @@
-"""Settings — system status, AI configuration, connection test and usage log.
+"""Administration — system status, AI configuration and usage, source providers, health.
 
-Secrets are never displayed: the database password is masked and the AI API key
-is reported only as configured / not configured.
+Owners and admins only. Reading these details is enforced in the services
+(permission ``system.view``); this page only displays what they return.
+Secrets are never displayed: the database password is masked and the AI API
+key is reported only as configured / not configured.
 """
 
 import streamlit as st
 
 from config import get_settings
+from core.access import current_actor
+from core.enums import AccessStatus
 from core.exceptions import AIError
 from prompts import REGISTRY
-from core.enums import AccessStatus
 from services import llm_service, registry_service
-from ui.guards import load
-from ui.status import badge_for
-from services.workspace_service import get_system_health
-from ui.components import empty_state, not_yet_implemented, stat_card, status_badge
+from services.workspace_service import admin_system_health, health_checks
+from ui.components import empty_state, stat_card, status_badge
+from ui.guards import load, require_database
 from ui.layout import page_header, section_heading
+from ui.status import badge_for
 
-page_header("Settings", "System status, AI configuration and usage.", eyebrow="System")
+page_header("Administration", "System status, AI configuration, usage and health.", eyebrow="System")
+require_database()
+actor = current_actor()
+if not actor.can("system.view"):
+    st.error("Only admins and owners can view system administration.")
+    st.stop()
 
-health = get_system_health()
+health = load(admin_system_health)
 settings = get_settings()
-actor = None
-if health.ready:
-    from ui.session import ensure_actor
-
-    actor = ensure_actor()
-    if actor is None:
-        st.stop()
-is_admin = actor is not None and actor.can("settings.manage")
+is_admin = actor.can("settings.manage")
 
 
 def row(label: str, value: str, badge: tuple[str, str] | None = None) -> None:
@@ -100,7 +101,7 @@ else:
         ("Unknown", "neutral"),
     )
 if settings.ai_daily_token_limit or settings.ai_daily_cost_limit_usd:
-    used_tokens, used_cost = llm_service.today_usage() if health.ready else (0, 0.0)
+    used_tokens, used_cost = llm_service.today_usage()
     limits = []
     if settings.ai_daily_token_limit:
         limits.append(f"{used_tokens:,} of {settings.ai_daily_token_limit:,} tokens")
@@ -145,17 +146,16 @@ if clicked:
 
 st.write("")
 section_heading("Source providers")
-if health.ready:
-    for entry in load(registry_service.registry_entries):
-        row(
-            entry.name,
-            f"{entry.organization or ''} · capabilities tested: "
-            f"{', '.join(entry.capabilities) or 'none'} · last checked "
-            f"{entry.last_checked_at:%d %b %Y}" if entry.last_checked_at else entry.name,
-            badge_for(AccessStatus, entry.access_status),
-        )
-        if entry.terms_notes:
-            st.caption(entry.terms_notes)
+for entry in load(registry_service.registry_entries):
+    row(
+        entry.name,
+        f"{entry.organization or ''} · capabilities tested: "
+        f"{', '.join(entry.capabilities) or 'none'} · last checked "
+        f"{entry.last_checked_at:%d %b %Y}" if entry.last_checked_at else entry.name,
+        badge_for(AccessStatus, entry.access_status),
+    )
+    if entry.terms_notes:
+        st.caption(entry.terms_notes)
 row(
     "OpenAlex API key",
     "Configured" if settings.openalex_api_key else
@@ -167,55 +167,51 @@ row(
 
 st.write("")
 section_heading("AI usage")
-if not health.ready:
-    empty_state("Usage unavailable", "The database is not ready.")
-else:
-    summary = llm_service.usage_summary()
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        stat_card("AI calls", summary.calls, f"{summary.succeeded} succeeded")
-    with c2:
-        stat_card("Input tokens", f"{summary.input_tokens:,}")
-    with c3:
-        stat_card("Output tokens", f"{summary.output_tokens:,}")
-    with c4:
-        if summary.cost_usd is None:
-            stat_card("Recorded cost", "—", "No priced calls yet")
-        else:
-            note = f"{summary.unpriced_calls} call(s) unpriced" if summary.unpriced_calls else "All calls priced"
-            stat_card("Recorded cost", f"${summary.cost_usd:.4f}", note)
-
-    recent = llm_service.recent_usage()
-    if recent:
-        st.dataframe(
-            [
-                {
-                    "Time (UTC)": r.created_at.strftime("%Y-%m-%d %H:%M:%S"),
-                    "Operation": r.operation,
-                    "Prompt": r.prompt,
-                    "Model": r.model,
-                    "Status": r.status,
-                    "Error": r.error_type or "",
-                    "Input tokens": r.input_tokens,
-                    "Output tokens": r.output_tokens,
-                    "Cost (USD)": r.cost_usd,
-                    "Latency (ms)": r.latency_ms,
-                }
-                for r in recent
-            ],
-            hide_index=True,
-            width="stretch",
-        )
+summary = load(llm_service.usage_summary)
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    stat_card("AI calls", summary.calls, f"{summary.succeeded} succeeded")
+with c2:
+    stat_card("Input tokens", f"{summary.input_tokens:,}")
+with c3:
+    stat_card("Output tokens", f"{summary.output_tokens:,}")
+with c4:
+    if summary.cost_usd is None:
+        stat_card("Recorded cost", "—", "No priced calls yet")
     else:
-        empty_state("No AI calls yet", "Every AI call, including failures, is logged here.")
+        note = f"{summary.unpriced_calls} call(s) unpriced" if summary.unpriced_calls else "All calls priced"
+        stat_card("Recorded cost", f"${summary.cost_usd:.4f}", note)
+
+recent = load(llm_service.recent_usage)
+if recent:
+    st.dataframe(
+        [
+            {
+                "Time (UTC)": r.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "Operation": r.operation,
+                "Prompt": r.prompt,
+                "Model": r.model,
+                "Status": r.status,
+                "Error": r.error_type or "",
+                "Input tokens": r.input_tokens,
+                "Output tokens": r.output_tokens,
+                "Cost (USD)": r.cost_usd,
+                "Latency (ms)": r.latency_ms,
+            }
+            for r in recent
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+else:
+    empty_state("No AI calls yet", "Every AI call, including failures, is logged here.")
+
+
+# --- Health ------------------------------------------------------------------
 
 st.write("")
-not_yet_implemented(
-    "later milestones",
-    "Editable settings will be added once the modules they control exist.",
-    [
-        "Source registry editing and additional providers",
-        "User and team access (Milestone 9)",
-        "Research policies and evaluation configuration",
-    ],
-)
+section_heading("Health checks")
+st.caption("The same checks as `python -m ops.check`, run now on this server.")
+HEALTH_BADGE = {"PASS": ("Pass", "success"), "WARN": ("Warning", "warning"), "FAIL": ("Fail", "error")}
+for status, name, detail in load(health_checks):
+    row(name.capitalize(), detail, HEALTH_BADGE.get(status, (status, "neutral")))

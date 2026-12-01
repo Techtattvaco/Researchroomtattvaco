@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from config import get_settings
+from core.access import requires
 from core.database import check_connection, get_schema_status, session_scope
 from core.exceptions import DatabaseError
 from core.logging_config import get_logger
@@ -73,6 +74,24 @@ def get_system_health() -> SystemHealth:
         ai_model=settings.ai_model,
         error=error,
     )
+
+
+@requires("system.view")
+def admin_system_health() -> SystemHealth:
+    """Full system details (database address, provider) for admins.
+
+    ``get_system_health`` stays unguarded because every page uses its readiness
+    flags; pages must only DISPLAY its details through this function.
+    """
+    return get_system_health()
+
+
+@requires("system.view")
+def health_checks() -> list[tuple[str, str, str]]:
+    """The pre-flight checks (ops.check) as (status, name, detail) rows."""
+    from ops.check import run_checks
+
+    return run_checks()
 
 
 def get_workspace_overview() -> WorkspaceOverview:

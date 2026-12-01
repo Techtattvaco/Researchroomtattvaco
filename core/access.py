@@ -33,6 +33,8 @@ PERMISSIONS: dict[str, str] = {
     "projects.status": MemberRole.ADMIN.value,
     "users.manage": MemberRole.ADMIN.value,
     "settings.manage": MemberRole.ADMIN.value,
+    # Read system configuration, AI usage, provider details and health checks.
+    "system.view": MemberRole.ADMIN.value,
     "audit.view": MemberRole.ADMIN.value,
 }
 
@@ -43,6 +45,7 @@ PERMISSION_DESCRIPTIONS = {
     "projects.status": "change project status",
     "users.manage": "add people and assign roles",
     "settings.manage": "run AI connection tests and manage settings",
+    "system.view": "view system configuration, AI usage and health",
     "audit.view": "read the audit trail",
 }
 

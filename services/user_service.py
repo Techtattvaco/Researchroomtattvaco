@@ -229,3 +229,13 @@ def audit_entries(limit: int = 200, action_prefix: str | None = None, actor_id: 
         return [AuditEntry(a.id, a.created_at, (f"{name} <{email}>" if email else "system"), a.action,
                            a.entity_type, a.entity_id, dict(a.details or {}))
                 for a, name, email in s.execute(stmt).all()]
+
+
+def my_profile() -> UserItem | None:
+    """The signed-in person's own account (no extra permission needed)."""
+    actor = current_actor()
+    if actor is None or actor.user_id is None:
+        return None
+    with session_scope() as s:
+        user = s.get(User, actor.user_id)
+        return _item(user) if user else None

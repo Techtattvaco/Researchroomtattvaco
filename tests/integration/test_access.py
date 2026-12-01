@@ -31,7 +31,7 @@ def make_user(email, role, active=True) -> Actor:
     ("viewer", set()),
     ("researcher", {"research.write", "projects.write"}),
     ("editor", {"research.write", "projects.write", "editorial.decide"}),
-    ("admin", set(PERMISSIONS)),
+    ("admin", set(PERMISSIONS)),  # includes system.view
     ("owner", set(PERMISSIONS)),
 ])
 def test_permission_matrix(role, allowed):
@@ -68,7 +68,10 @@ GUARDED = {
                                         "assess_quality": "research.write"},
     "services.dossier_service": {"save_dossier": "editorial.decide"},
     "services.idea_service": {"generate_concepts": "research.write", "set_creative_status": "editorial.decide"},
-    "services.llm_service": {"check_connection": "settings.manage"},
+    "services.llm_service": {"check_connection": "settings.manage", "usage_summary": "system.view",
+                             "recent_usage": "system.view", "today_usage": "system.view"},
+    "services.registry_service": {"registry_entries": "system.view"},
+    "services.workspace_service": {"admin_system_health": "system.view", "health_checks": "system.view"},
     "services.user_service": {"add_user": "users.manage", "change_role": "users.manage",
                               "set_active": "users.manage", "audit_entries": "audit.view"},
 }
@@ -278,3 +281,77 @@ def test_team_page_refused_for_editor(migrated_db):
     at.run()
     assert not at.exception
     assert any("Only admins and owners" in e.value for e in at.error)
+
+
+
+# --- My account vs Administration (researchers must not see system details) ---------------
+
+def test_researcher_cannot_read_system_details(migrated_db):
+    from services import llm_service, registry_service, workspace_service
+
+    researcher = make_user("r@example.test", "researcher")
+    with acting_as(researcher):
+        for fn in (llm_service.usage_summary, llm_service.recent_usage, llm_service.today_usage,
+                   registry_service.registry_entries, workspace_service.admin_system_health,
+                   workspace_service.health_checks):
+            with pytest.raises(PermissionDeniedError):
+                fn()
+        assert user_service.my_profile().email == "r@example.test"
+
+
+def test_ai_status_reveals_only_availability(migrated_db, monkeypatch):
+    from dataclasses import replace
+    from services import llm_service
+
+    s = load_settings()
+    assert llm_service.ai_status(s).state == "not_configured"
+    ready = replace(s, ai_api_key="k", ai_model="m")
+    st_ = llm_service.ai_status(ready)
+    assert st_.state == "available" and "m" not in st_.message.split()
+    capped = replace(ready, ai_daily_token_limit=1)
+    from core.database import session_scope
+    from core.models import AIUsageLog
+    with session_scope() as db:
+        db.add(AIUsageLog(operation="x", provider="p", model="secret-model", prompt_name="p", prompt_version=1,
+                          prompt_hash="h", status="succeeded", total_tokens=5))
+    status = llm_service.ai_status(capped)
+    assert status.state == "limit_reached" and "secret-model" not in status.message and "5" not in status.message
+
+
+def test_account_page_for_researcher_shows_no_system_details(migrated_db):
+    _set_local_role("researcher")
+    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "account.py"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
+    assert "Researcher" in text and "Your access" in [h.value for h in at.subheader]
+    for leak in ("sqlite", "postgresql", "Groq", "OpenAlex", "tokens", "Schema revision"):
+        assert leak not in text, f"My account must not show {leak!r}"
+
+
+def test_administration_refused_for_researcher(migrated_db):
+    _set_local_role("researcher")
+    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "administration.py"), default_timeout=30)
+    at.run()
+    assert not at.exception
+    assert any("Only admins and owners" in e.value for e in at.error)
+    assert not any("sqlite" in m.value for m in at.markdown)
+
+
+def test_navigation_hides_admin_pages_from_researchers(migrated_db):
+    _set_local_role("researcher")
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    with pytest.raises(Exception):
+        at.switch_page("app_pages/administration.py").run()
+
+
+def test_navigation_shows_admin_pages_to_owner(migrated_db):
+    """Counterpart of the researcher test: the same switch succeeds for an owner."""
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
+    at.run()
+    at.switch_page("app_pages/administration.py").run()
+    assert not at.exception, at.exception
+    assert any(t.value == "Administration" for t in at.title)
+    assert "Health checks" in [h.value for h in at.subheader]

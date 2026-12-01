@@ -177,7 +177,7 @@ class LLMService:
         settings = self._settings
         if settings.ai_daily_token_limit is None and settings.ai_daily_cost_limit_usd is None:
             return
-        tokens, cost = today_usage()
+        tokens, cost = _today_usage()
         message = None
         if settings.ai_daily_token_limit is not None and tokens >= settings.ai_daily_token_limit:
             message = (f"Today's AI usage limit has been reached ({tokens:,} of {settings.ai_daily_token_limit:,} "
@@ -206,18 +206,46 @@ def check_connection(service: LLMService | None = None) -> AIRun:
     return (service or LLMService()).run(HEALTH_CHECK, operation="connection_test")
 
 
-def today_usage() -> tuple[int, float]:
-    """(tokens, cost_usd) used since 00:00 UTC today."""
+def _today_usage() -> tuple[int, float]:
+    """(tokens, cost_usd) used since 00:00 UTC today. Internal: used by the spend cap."""
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     with session_scope() as session:
         return repo.usage_since(session, start)
 
 
+@requires("system.view")
+def today_usage() -> tuple[int, float]:
+    return _today_usage()
+
+
+@dataclass(frozen=True)
+class AIStatus:
+    state: str  # "available" | "limit_reached" | "not_configured"
+    message: str
+
+
+def ai_status(settings: Settings | None = None) -> AIStatus:
+    """What any signed-in person may know about AI: whether it is usable right now.
+
+    Deliberately reveals no provider, model, key, usage numbers or limits.
+    """
+    settings = settings or get_settings()
+    if not settings.ai_ready:
+        return AIStatus("not_configured", "AI assistance is not set up for this workspace. Ask an admin.")
+    tokens, cost = _today_usage()
+    if (settings.ai_daily_token_limit is not None and tokens >= settings.ai_daily_token_limit) or (
+            settings.ai_daily_cost_limit_usd is not None and cost >= settings.ai_daily_cost_limit_usd):
+        return AIStatus("limit_reached", "Today's AI limit has been reached. It resets at 00:00 UTC.")
+    return AIStatus("available", "AI assistance is available.")
+
+
+@requires("system.view")
 def usage_summary() -> UsageSummary:
     with session_scope() as session:
         return UsageSummary(**repo.summary(session))
 
 
+@requires("system.view")
 def recent_usage(limit: int = 20) -> list[UsageLogView]:
     with session_scope() as session:
         return [
