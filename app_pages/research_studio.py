@@ -157,6 +157,17 @@ def render_new_research() -> None:
 
 # --- Existing research ---------------------------------------------------------------
 
+TABS = ["Plan", "Find sources", "Registered sources", "Dossier"]
+
+
+def _tabs_key(session_id: int) -> str:
+    return f"session_tabs_{session_id}"
+
+
+def _open_tab(session_id: int, tab: str) -> None:
+    st.session_state[_tabs_key(session_id)] = tab
+
+
 def render_plan_section(session_id: int, plan) -> None:
     section_heading("Research plan")
     if plan is None:
@@ -195,8 +206,15 @@ def render_plan_section(session_id: int, plan) -> None:
         if c3.button("Reject plan", key=f"reject_{plan.id}"):
             research_service.review_plan(plan.id, PlanReviewStatus.REJECTED)
             st.rerun()
+    if plan is not None and plan.review_status == PlanReviewStatus.UNREVIEWED and not can("editorial.decide"):
+        st.caption("An editor or admin accepts the plan. You can still find sources now.")
     if not ai_ready:
-        st.caption("AI is not configured. Set a provider, key and model in `.env` (see Settings).")
+        st.caption("AI is not configured. Ask an admin to set up the AI provider.")
+    if plan is not None and plan.review_status == PlanReviewStatus.ACCEPTED:
+        st.success("Plan accepted. Next step: find sources for this research.")
+    st.button("Next: find sources →", key=f"to_find_{session_id}", on_click=_open_tab,
+              args=(session_id, "Find sources"),
+              type="primary" if plan is not None and plan.review_status == PlanReviewStatus.ACCEPTED else "secondary")
 
 
 def render_discovery_section(session_id: int, plan) -> None:
@@ -274,7 +292,8 @@ def render_session(session_id: int) -> None:
     workflow_stepper([
         ("Research input", "done", None),
         ("Research plan", plan_state, label_for(PlanReviewStatus, plan.review_status) if plan else None),
-        ("Discovery", "done" if has_sources else ("current" if plan_state == "done" else "upcoming"), None),
+        ("Discovery", "done" if has_sources else ("current" if plan_state == "done" else "upcoming"),
+         "Find sources tab below"),
         ("Retrieval", "done" if has_documents else ("current" if has_sources else "upcoming"),
          "Upload PDF/DOCX in Evidence Centre"),
         ("Evidence extraction", "done" if has_evidence else ("current" if has_sources else "upcoming"),
@@ -292,7 +311,15 @@ def render_session(session_id: int) -> None:
         footer=[f"Purpose: {detail.purpose}" if detail.purpose else None,
                 f"Created {detail.created_at:%d %b %Y}"],
     ))
-    plan_tab, find_tab, sources_tab, dossier_tab = st.tabs(["Plan", "Find sources", "Registered sources", "Dossier"])
+    # Open on the tab for the current step; the person can still switch freely.
+    if plan_state != "done":
+        step_tab = "Plan"
+    elif not has_sources:
+        step_tab = "Find sources"
+    else:
+        step_tab = "Dossier" if verified else "Registered sources"
+    st.session_state.setdefault(_tabs_key(session_id), step_tab)
+    plan_tab, find_tab, sources_tab, dossier_tab = st.tabs(TABS, key=_tabs_key(session_id), on_change="rerun")
     with plan_tab:
         render_plan_section(session_id, plan)
     with find_tab:

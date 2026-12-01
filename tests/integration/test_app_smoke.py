@@ -168,6 +168,45 @@ def test_research_studio_reopens_session_from_url(migrated_db):
     assert gen.disabled, "AI not configured in tests → planner disabled"
 
 
+def _open_session(sid: int) -> AppTest:
+    at = AppTest.from_file(str(PAGES_DIR / "research_studio.py"), default_timeout=TIMEOUT)
+    at.query_params["session"] = str(sid)
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def test_session_opens_on_plan_tab_then_find_sources_after_acceptance(migrated_db):
+    from core.database import session_scope
+    from core.enums import PlanReviewStatus
+    from core.models import ResearchPlan
+    from schemas.research import ResearchInput
+    from services import research_service
+
+    sid = research_service.create_session(ResearchInput(title="Tabs", research_question="Where next?"))
+    assert _open_session(sid).tabs[0].label == "Plan"
+    assert _open_session(sid).session_state[f"session_tabs_{sid}"] == "Plan"
+
+    with session_scope() as s:  # an accepted plan, as if generated and reviewed
+        s.add(ResearchPlan(research_session_id=sid, version=1, plan={"search_themes": ["monsoon"]},
+                           review_status=PlanReviewStatus.ACCEPTED.value))
+    at = _open_session(sid)
+    assert at.session_state[f"session_tabs_{sid}"] == "Find sources"
+    assert any("Plan accepted" in s.value for s in at.success)
+
+
+def test_next_find_sources_button_switches_tab(migrated_db):
+    from schemas.research import ResearchInput
+    from services import research_service
+
+    sid = research_service.create_session(ResearchInput(title="Jump", research_question="Where next?"))
+    at = _open_session(sid)
+    assert at.session_state[f"session_tabs_{sid}"] == "Plan"
+    _by_label(at.button, "Next: find sources →").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state[f"session_tabs_{sid}"] == "Find sources"
+
+
 def test_research_studio_search_and_add_source(migrated_db, monkeypatch):
     from integrations.sources.openalex import OpenAlexProvider
     from integrations.sources.base import HttpResponse
