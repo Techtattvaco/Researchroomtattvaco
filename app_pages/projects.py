@@ -59,7 +59,7 @@ else:
     empty_state(
         "No projects here",
         "Projects link research sessions, dossiers and creative concepts to a production.",
-        "Team roles and sharing follow in Milestone 9.",
+        "Create one above, then add research sessions to it from the project page.",
     )
 
 # --- Project detail and organisation (Milestone 7) ------------------------------------

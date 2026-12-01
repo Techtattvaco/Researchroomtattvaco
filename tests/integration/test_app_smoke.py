@@ -138,6 +138,14 @@ def test_research_studio_form_creates_session(migrated_db):
     assert any("Monsoon ports" in m.value for m in at.markdown)
 
 
+def test_new_research_stepper_has_no_stale_milestone_labels(migrated_db):
+    """Every workflow step is built; none may say 'Not yet available' or name a milestone."""
+    text = _all_markdown(_run(PAGES_DIR / "research_studio.py"))
+    assert "Research input" in text and "Dossier" in text
+    assert "Not yet available" not in text
+    assert "Milestone" not in text
+
+
 def test_research_studio_form_validation_message(migrated_db):
     at = _run(PAGES_DIR / "research_studio.py")
     _by_label(at.text_input, "Research title *").input("Ok title")

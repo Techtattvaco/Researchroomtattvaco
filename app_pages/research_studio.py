@@ -92,10 +92,10 @@ def render_new_research() -> None:
         ("Research input", "current", None),
         ("Research plan", "upcoming", None),
         ("Discovery", "upcoming", None),
-        ("Retrieval", "unavailable", "Milestone 5–6"),
-        ("Evidence extraction", "unavailable", "Milestone 5"),
-        ("Verification", "unavailable", "Milestone 5"),
-        ("Dossier", "unavailable", "Milestone 5"),
+        ("Retrieval", "upcoming", "Upload PDF/DOCX in Evidence Centre"),
+        ("Evidence extraction", "upcoming", "Evidence Centre"),
+        ("Verification", "upcoming", "Evidence Centre"),
+        ("Dossier", "upcoming", None),
     ])
     projects = dict(load(project_service.project_choices))
     form_col, guide_col = st.columns([3, 2], gap="large")
