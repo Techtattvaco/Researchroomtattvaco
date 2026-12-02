@@ -74,6 +74,11 @@ GUARDED = {
     "services.workspace_service": {"admin_system_health": "system.view", "health_checks": "system.view"},
     "services.user_service": {"add_user": "users.manage", "change_role": "users.manage",
                               "set_active": "users.manage", "audit_entries": "audit.view"},
+    "services.proposal_service": {"propose_source": "research.write", "approve": "research.write",
+                                  "reject": "research.write"},
+    "agents.runtime": {"create_run": "research.write", "execute_run": "research.write",
+                       "request_stop": "research.write"},
+    "agents.scout": {"run_scout": "research.write"},
 }
 
 

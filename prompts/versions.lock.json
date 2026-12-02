@@ -18,5 +18,9 @@
   "research_plan": {
     "version": 1,
     "sha256": "c4c7a4539436270537c8fdede3a991b78d93002cd8739c1305fb718cba9366f4"
+  },
+  "scout_agent": {
+    "version": 1,
+    "sha256": "01e2468d66579aa98b78bba4a00dce91bdb28c1fa0f99dfdbbdbecffb7d30188"
   }
 }

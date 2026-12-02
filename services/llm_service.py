@@ -23,7 +23,7 @@ from core.exceptions import AIBudgetExceededError, AIConfigurationError, AIError
 from core.logging_config import get_logger
 from core.models import AIUsageLog
 from core.access import requires
-from integrations.llm import LLMClient, LLMUsage
+from integrations.llm import LLMClient, LLMUsage, ToolSpec, ToolTurn
 from prompts import HEALTH_CHECK, PromptTemplate
 from repositories import ai_usage_repository as repo
 
@@ -40,6 +40,13 @@ class AIRun(Generic[T]):
     usage: LLMUsage
     cost_usd: float | None
     latency_ms: int
+    usage_log_id: int
+
+
+@dataclass(frozen=True)
+class ToolStep:
+    turn: ToolTurn
+    cost_usd: float | None
     usage_log_id: int
 
 
@@ -172,6 +179,49 @@ class LLMService:
             latency_ms=result.latency_ms,
             usage_log_id=entry.id,
         )
+
+    def run_tool_step(
+        self,
+        template: PromptTemplate,
+        *,
+        operation: str,
+        input_items: list[dict],
+        tools: list[ToolSpec],
+        research_session_id: int | None = None,
+    ) -> ToolStep:
+        """One agent turn: same budget check and usage logging as ``run``.
+
+        ``template`` supplies the agent's versioned instructions; the conversation so far
+        is ``input_items``. Returns the model's tool calls (or text) plus the usage log id.
+        """
+        model = self._settings.ai_model
+        if not model:
+            raise AIConfigurationError(f"{self._settings.provider.model_env} is not set")
+        self._check_budget(template, operation, research_session_id)
+        client = self.client
+        base = dict(operation=operation, provider=client.provider, model=model, prompt_name=template.name,
+                    prompt_version=template.version, prompt_hash=template.content_hash,
+                    research_session_id=research_session_id)
+        try:
+            turn = client.generate_with_tools(model=model, instructions=template.instructions,
+                                              input_items=input_items, tools=tools,
+                                              max_output_tokens=template.max_output_tokens)
+        except AIError as exc:
+            status = AIRunStatus.REFUSED if isinstance(exc, AIRefusalError) else AIRunStatus.FAILED
+            self._record(AIUsageLog(**base, status=status, error_type=exc.__class__.__name__))
+            log.warning("AI tool step failed: operation=%s prompt=%s v%s error=%s",
+                        operation, template.name, template.version, exc.__class__.__name__)
+            raise
+        cost = estimate_cost(turn.usage, self._settings)
+        entry = self._record(AIUsageLog(
+            **{**base, "model": turn.model}, status=AIRunStatus.SUCCEEDED, response_id=turn.response_id,
+            input_tokens=turn.usage.input_tokens, output_tokens=turn.usage.output_tokens,
+            total_tokens=turn.usage.total_tokens, cost_usd=cost, latency_ms=turn.latency_ms,
+        ))
+        log.info("AI tool step ok: operation=%s prompt=%s v%s tools=%s tokens=%s/%s latency=%sms",
+                 operation, template.name, template.version, [c.name for c in turn.tool_calls],
+                 turn.usage.input_tokens, turn.usage.output_tokens, turn.latency_ms)
+        return ToolStep(turn=turn, cost_usd=cost, usage_log_id=entry.id)
 
     def _check_budget(self, template: PromptTemplate, operation: str, research_session_id: int | None) -> None:
         settings = self._settings

@@ -184,6 +184,33 @@ class AIRunStatus(StrEnum):
     REFUSED = "refused"
 
 
+class AgentRunStatus(StrEnum):  # AI-native Phase 0: one agent run
+    QUEUED = "queued"
+    RUNNING = "running"
+    STOP_REQUESTED = "stop_requested"
+    STOPPED = "stopped"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class AgentStepKind(StrEnum):
+    MODEL_CALL = "model_call"
+    TOOL_CALL = "tool_call"
+    FINISH = "finish"
+    ERROR = "error"
+    NOTE = "note"
+
+
+class AgentProposalKind(StrEnum):
+    SOURCE = "source"
+
+
+class AgentProposalStatus(StrEnum):  # agents propose; people decide
+    UNREVIEWED = "unreviewed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class EpistemicLabel(StrEnum):  # spec §00.7 — what kind of knowledge an element is
     VERIFIED_FACT = "verified_fact"
     SUPPORTED_INTERPRETATION = "supported_interpretation"

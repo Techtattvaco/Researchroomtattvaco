@@ -72,6 +72,15 @@ class Settings:
     local_user_email: str = "local-owner@research-room.local"
     # First sign-in with this email becomes owner when no owner exists yet (oidc mode).
     bootstrap_admin_email: str | None = None
+    # API (AI-native Phase 0): Supabase Auth issues the tokens the API accepts.
+    # SUPABASE_URL locates the project's signing keys (JWKS); SUPABASE_JWT_SECRET is only
+    # for projects still on the legacy shared-secret (HS256) signing.
+    supabase_url: str | None = None
+    supabase_jwt_secret: str | None = None
+    # Sign-in methods whose emails are trusted. Default: Google only, so nobody can create
+    # an email/password account with someone else's address and inherit their role.
+    supabase_auth_providers: tuple[str, ...] = ("google",)
+    api_cors_origins: tuple[str, ...] = ()
 
     @property
     def documents_dir(self) -> Path:
@@ -204,7 +213,17 @@ def load_settings(env_file: Path | None = None) -> Settings:
         auth_mode=auth_mode,
         local_user_email=_env("LOCAL_USER_EMAIL") or "local-owner@research-room.local",
         bootstrap_admin_email=_env("BOOTSTRAP_ADMIN_EMAIL"),
+        supabase_url=(_env("SUPABASE_URL") or "").rstrip("/") or None,
+        supabase_jwt_secret=_env("SUPABASE_JWT_SECRET"),
+        supabase_auth_providers=_csv("SUPABASE_AUTH_PROVIDERS", lower=True) or ("google",),
+        api_cors_origins=_csv("API_CORS_ORIGINS"),
     )
+
+
+def _csv(name: str, *, lower: bool = False) -> tuple[str, ...]:
+    """Comma-separated values; trailing slashes trimmed (URLs), optionally lower-cased."""
+    parts = (p.strip().rstrip("/") for p in (os.getenv(name) or "").split(","))
+    return tuple(p.lower() if lower else p for p in parts if p)
 
 
 def _number(name: str, kind: type, default, *, minimum: float):

@@ -32,6 +32,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from core.enums import (
     AccessStatus,
+    AgentProposalKind,
+    AgentProposalStatus,
+    AgentRunStatus,
+    AgentStepKind,
     AIRunStatus,
     ClaimOrigin,
     ClaimStatus,
@@ -616,3 +620,93 @@ class AuditLog(CreatedAtMixin, Base):
     entity_type: Mapped[str] = mapped_column(String(100))
     entity_id: Mapped[int | None] = mapped_column(Integer)
     details: Mapped[dict[str, Any] | None] = mapped_column()
+
+
+# --- Agents (AI-native Phase 0) ---------------------------------------------------------
+
+
+class AgentRun(TimestampMixin, Base):
+    """One run of an agent on behalf of a person.
+
+    The run acts with the role of ``created_by`` (its tools are the permission-checked
+    services), stays within its limits, and stops when asked. Agents only propose;
+    nothing they produce is accepted or verified without a person.
+    """
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        enum_check("status", AgentRunStatus),
+        CheckConstraint("max_steps > 0", name="max_steps_positive"),
+        CheckConstraint("max_tokens > 0", name="max_tokens_positive"),
+        CheckConstraint("max_seconds > 0", name="max_seconds_positive"),
+        Index("ix_agent_runs_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent: Mapped[str] = mapped_column(String(100))
+    prompt_name: Mapped[str] = mapped_column(String(100))
+    prompt_version: Mapped[int] = mapped_column(Integer)
+    prompt_hash: Mapped[str] = mapped_column(String(64))
+    goal: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default=AgentRunStatus.QUEUED.value)
+    research_session_id: Mapped[int | None] = mapped_column(
+        fk("research_sessions.id", "SET NULL"), index=True
+    )
+    created_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"), index=True)
+    max_steps: Mapped[int] = mapped_column(Integer)
+    max_tokens: Mapped[int] = mapped_column(Integer)
+    max_seconds: Mapped[int] = mapped_column(Integer)
+    steps_used: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float | None] = mapped_column()
+    summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentStep(CreatedAtMixin, Base):
+    """One recorded step of a run: a model call, a tool call, the finish, or an error.
+
+    ``data`` holds tool names, arguments and short results for the run timeline. Prompt
+    text and raw model output are not stored (same rule as ai_usage_logs).
+    """
+
+    __tablename__ = "agent_steps"
+    __table_args__ = (enum_check("kind", AgentStepKind), UniqueConstraint("run_id", "seq"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(fk("agent_runs.id", "CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(32))
+    tool_name: Mapped[str | None] = mapped_column(String(100))
+    data: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+
+
+class AgentProposal(TimestampMixin, Base):
+    """Something an agent suggests, waiting for a person to approve or reject it."""
+
+    __tablename__ = "agent_proposals"
+    __table_args__ = (
+        enum_check("kind", AgentProposalKind),
+        enum_check("status", AgentProposalStatus),
+        Index("ix_agent_proposals_session_status", "research_session_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(fk("agent_runs.id", "CASCADE"), index=True)
+    research_session_id: Mapped[int | None] = mapped_column(fk("research_sessions.id", "CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default=AgentProposalStatus.UNREVIEWED.value)
+    title: Mapped[str] = mapped_column(String(1000))
+    rationale: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    reviewed_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    # Set when an approved proposal has been applied (e.g. the registered source id).
+    result_ref: Mapped[str | None] = mapped_column(String(200))

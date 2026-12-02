@@ -6,7 +6,8 @@ from prompts.creative_ideation import CREATIVE_IDEATION
 from prompts.evidence_support import EVIDENCE_SUPPORT
 from prompts.health_check import HEALTH_CHECK
 from prompts.research_plan import RESEARCH_PLAN
+from prompts.scout_agent import SCOUT_AGENT
 
-REGISTRY: dict[str, PromptTemplate] = {t.name: t for t in (HEALTH_CHECK, RESEARCH_PLAN, CLAIM_EXTRACTION, EVIDENCE_SUPPORT, CREATIVE_IDEATION)}
+REGISTRY: dict[str, PromptTemplate] = {t.name: t for t in (HEALTH_CHECK, RESEARCH_PLAN, CLAIM_EXTRACTION, EVIDENCE_SUPPORT, CREATIVE_IDEATION, SCOUT_AGENT)}
 
-__all__ = ["PromptTemplate", "REGISTRY", "HEALTH_CHECK", "RESEARCH_PLAN", "CLAIM_EXTRACTION", "EVIDENCE_SUPPORT", "CREATIVE_IDEATION"]
+__all__ = ["PromptTemplate", "REGISTRY", "HEALTH_CHECK", "RESEARCH_PLAN", "CLAIM_EXTRACTION", "EVIDENCE_SUPPORT", "CREATIVE_IDEATION", "SCOUT_AGENT"]

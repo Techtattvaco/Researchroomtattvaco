@@ -13,6 +13,7 @@ AIError hierarchy. It never logs prompts, outputs or the API key.
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from typing import TypeVar
 
 import openai
@@ -26,7 +27,7 @@ from core.exceptions import (
     AIResponseError,
     AIServiceError,
 )
-from integrations.llm import LLMResult, LLMUsage
+from integrations.llm import LLMResult, LLMUsage, ToolCall, ToolSpec, ToolTurn
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -89,28 +90,8 @@ class OpenAIClient:
             kwargs["max_output_tokens"] = max_output_tokens
 
         started = time.perf_counter()
-        try:
+        with _translate_errors():
             response = self._parse_with_generation_retry(model, instructions, input_text, schema, kwargs)
-        except openai.AuthenticationError as exc:
-            raise AIAuthenticationError("Authentication failed") from exc
-        except (openai.PermissionDeniedError, openai.NotFoundError) as exc:
-            raise AIAuthenticationError(f"Model or resource not available: HTTP {exc.status_code}") from exc
-        except openai.RateLimitError as exc:
-            raise AIRateLimitError("Rate limit or quota exceeded") from exc
-        except openai.BadRequestError as exc:
-            if "max completion tokens" in str(getattr(exc, "message", "")).lower():
-                raise AIResponseError("Output exceeded the model's length limit before completion") from exc
-            raise AIResponseError(f"Request rejected by provider: HTTP {exc.status_code}") from exc
-        except openai.LengthFinishReasonError as exc:
-            raise AIResponseError("Output was truncated before completion") from exc
-        except openai.ContentFilterFinishReasonError as exc:
-            raise AIRefusalError("Output was blocked by the provider's content filter") from exc
-        except (openai.APIConnectionError, openai.InternalServerError, openai.APIStatusError) as exc:
-            raise AIServiceError(f"Provider error: {exc.__class__.__name__}") from exc
-        except ValidationError as exc:
-            raise AIResponseError("Output did not match the expected schema") from exc
-        except openai.APIResponseValidationError as exc:
-            raise AIResponseError("Provider response was malformed") from exc
         latency_ms = int((time.perf_counter() - started) * 1000)
 
         if getattr(response, "status", None) == "incomplete":
@@ -134,6 +115,89 @@ class OpenAIClient:
             ),
             latency_ms=latency_ms,
         )
+
+
+    def generate_with_tools(
+        self,
+        *,
+        model: str,
+        instructions: str,
+        input_items: list[dict],
+        tools: list[ToolSpec],
+        max_output_tokens: int | None = None,
+    ) -> ToolTurn:
+        """One Responses API turn with strict function tools.
+
+        Verified live against Groq ``openai/gpt-oss-120b`` on 2026-12-02 (6/6 multi-step
+        runs correct). Groq rejects tools combined with a JSON output format, so agents
+        end by calling a ``finish`` tool whose arguments are the validated report.
+        """
+        if not model:
+            raise AIConfigurationError("No model configured")
+        kwargs = {}
+        if max_output_tokens is not None:
+            kwargs["max_output_tokens"] = max_output_tokens
+        tool_defs = [{"type": "function", "name": t.name, "description": t.description,
+                      "parameters": t.parameters, "strict": True} for t in tools]
+        started = time.perf_counter()
+        with _translate_errors():
+            response = self._client.responses.create(
+                model=model, instructions=instructions, input=input_items, tools=tool_defs,
+                store=False, **kwargs,
+            )
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        if getattr(response, "status", None) == "incomplete":
+            raise AIResponseError("Response was incomplete")
+        if _has_refusal(response):
+            raise AIRefusalError("Model refused the request")
+
+        calls, items = [], []
+        for item in response.output or []:
+            if item.type == "function_call":
+                calls.append(ToolCall(call_id=item.call_id, name=item.name, arguments=item.arguments or "{}"))
+            if item.type in ("function_call", "reasoning"):
+                items.append(item.model_dump(exclude_none=True))
+        usage = response.usage
+        return ToolTurn(
+            tool_calls=tuple(calls),
+            text=(response.output_text or None) if not calls else None,
+            items=tuple(items),
+            model=response.model or model,
+            response_id=response.id,
+            usage=LLMUsage(
+                input_tokens=getattr(usage, "input_tokens", None),
+                output_tokens=getattr(usage, "output_tokens", None),
+                total_tokens=getattr(usage, "total_tokens", None),
+            ),
+            latency_ms=latency_ms,
+        )
+
+
+@contextmanager
+def _translate_errors():
+    """Map SDK exceptions to Research Room's AIError hierarchy (never leaks prompts or keys)."""
+    try:
+        yield
+    except openai.AuthenticationError as exc:
+        raise AIAuthenticationError("Authentication failed") from exc
+    except (openai.PermissionDeniedError, openai.NotFoundError) as exc:
+        raise AIAuthenticationError(f"Model or resource not available: HTTP {exc.status_code}") from exc
+    except openai.RateLimitError as exc:
+        raise AIRateLimitError("Rate limit or quota exceeded") from exc
+    except openai.BadRequestError as exc:
+        if "max completion tokens" in str(getattr(exc, "message", "")).lower():
+            raise AIResponseError("Output exceeded the model's length limit before completion") from exc
+        raise AIResponseError(f"Request rejected by provider: HTTP {exc.status_code}") from exc
+    except openai.LengthFinishReasonError as exc:
+        raise AIResponseError("Output was truncated before completion") from exc
+    except openai.ContentFilterFinishReasonError as exc:
+        raise AIRefusalError("Output was blocked by the provider's content filter") from exc
+    except (openai.APIConnectionError, openai.InternalServerError, openai.APIStatusError) as exc:
+        raise AIServiceError(f"Provider error: {exc.__class__.__name__}") from exc
+    except ValidationError as exc:
+        raise AIResponseError("Output did not match the expected schema") from exc
+    except openai.APIResponseValidationError as exc:
+        raise AIResponseError("Provider response was malformed") from exc
 
 
 # Some compatible providers (Groq) return HTTP 400 with this code when the model's

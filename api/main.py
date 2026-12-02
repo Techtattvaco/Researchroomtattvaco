@@ -1,0 +1,233 @@
+"""FastAPI application: thin HTTP layer over the existing services and the agent runtime.
+
+Every endpoint runs inside ``acting_as(<signed-in person>)``, so service-level role
+checks (``@requires``) apply exactly as they do in the Streamlit app. Errors from the
+services are mapped to HTTP status codes with their user-safe messages.
+
+Phase 0 runs agents synchronously inside the request (bounded by the run's limits);
+Phase 4 moves runs to a background worker.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from agents import runtime
+from agents.scout import run_scout
+from api.auth import current_request_actor
+from config import get_settings
+from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as
+from core.database import get_schema_status
+from core.enums import AgentProposalStatus, PlanReviewStatus
+from core.exceptions import (
+    AIBudgetExceededError,
+    AIConfigurationError,
+    AIError,
+    AIRateLimitError,
+    ConfigurationError,
+    ResearchRoomError,
+)
+from schemas.research import ResearchInput
+from services import llm_service, proposal_service, research_service, source_service, user_service
+from services.evidence_service import RuleViolation
+from services.research_service import NotFoundError
+from services.user_service import AccessNotGranted, NotSignedIn
+
+API_VERSION = "0.1.0"
+PREFIX = "/api/v1"
+MAX_ACTIVE_RUNS_PER_PERSON = 1
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title="Research Room API", version=API_VERSION,
+                  docs_url=f"{PREFIX}/docs", openapi_url=f"{PREFIX}/openapi.json")
+    if settings.api_cors_origins:
+        app.add_middleware(CORSMiddleware, allow_origins=list(settings.api_cors_origins),
+                           allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+    _register_errors(app)
+    _register_routes(app)
+    return app
+
+
+# --- Errors -------------------------------------------------------------------------------
+
+ERROR_STATUS: list[tuple[type[Exception], int]] = [
+    (NotSignedIn, 401),
+    (AccessNotGranted, 403),
+    (PermissionDeniedError, 403),
+    (NotFoundError, 404),
+    (RuleViolation, 422),
+    (AIBudgetExceededError, 429),
+    (AIRateLimitError, 429),
+    (AIConfigurationError, 503),
+    (ConfigurationError, 503),
+    (AIError, 502),
+    (ResearchRoomError, 400),
+]
+
+
+def _register_errors(app: FastAPI) -> None:
+    async def handle(request: Request, exc: Exception) -> JSONResponse:
+        for cls, status in ERROR_STATUS:
+            if isinstance(exc, cls):
+                message = getattr(exc, "user_message", None) or "Request failed."
+                return JSONResponse({"error": exc.__class__.__name__, "message": message}, status_code=status)
+        return JSONResponse({"error": "InternalError", "message": "Something went wrong."}, status_code=500)
+
+    app.add_exception_handler(ResearchRoomError, handle)
+
+
+# --- Request bodies -----------------------------------------------------------------------
+
+
+class PlanDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: PlanReviewStatus = Field(description="accepted or rejected")
+
+
+class ScoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_proposals: int = Field(default=5, ge=1, le=10)
+
+
+class ReviewNote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class Me(BaseModel):
+    user_id: int | None
+    email: str
+    display_name: str
+    role: str
+    permissions: list[str]
+    last_login_at: datetime | None
+    ai: dict
+
+
+# --- Routes -------------------------------------------------------------------------------
+
+
+def _register_routes(app: FastAPI) -> None:
+    person = Depends(current_request_actor)
+
+    @app.get(f"{PREFIX}/health", tags=["system"])
+    def health() -> dict:
+        """Liveness plus whether the database schema is current. No sign-in needed; reveals no config."""
+        try:
+            status = get_schema_status()
+            db = "ok" if status.is_up_to_date else "needs_migration"
+        except Exception:
+            db = "unavailable"
+        return {"status": "ok" if db == "ok" else "degraded", "database": db, "version": API_VERSION}
+
+    @app.get(f"{PREFIX}/me", tags=["people"], response_model=Me)
+    def me(actor: Actor = person) -> Me:
+        with acting_as(actor):
+            profile = user_service.my_profile()
+            ai = llm_service.ai_status()
+            return Me(user_id=actor.user_id, email=actor.email, display_name=actor.display_name, role=actor.role,
+                      permissions=sorted(p for p in PERMISSIONS if actor.can(p)),
+                      last_login_at=profile.last_login_at if profile else None,
+                      ai={"state": ai.state, "message": ai.message})
+
+    # Research sessions and plans
+
+    @app.get(f"{PREFIX}/research/sessions", tags=["research"])
+    def list_sessions(actor: Actor = person) -> list[dict]:
+        with acting_as(actor):
+            return [{"id": i, "title": t} for i, t in research_service.session_choices()]
+
+    @app.post(f"{PREFIX}/research/sessions", tags=["research"], status_code=201)
+    def create_session(data: ResearchInput, actor: Actor = person) -> research_service.SessionDetail:
+        with acting_as(actor):
+            return research_service.get_session(research_service.create_session(data))
+
+    @app.get(f"{PREFIX}/research/sessions/{{session_id}}", tags=["research"])
+    def get_session(session_id: int, actor: Actor = person) -> dict:
+        with acting_as(actor):
+            return {"session": research_service.get_session(session_id),
+                    "plan": research_service.latest_plan(session_id)}
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/plan", tags=["research"])
+    def generate_plan(session_id: int, actor: Actor = person) -> research_service.PlanView:
+        with acting_as(actor):
+            return research_service.generate_plan(session_id)
+
+    @app.post(f"{PREFIX}/plans/{{plan_id}}/review", tags=["research"])
+    def review_plan(plan_id: int, body: PlanDecision, actor: Actor = person) -> research_service.PlanView:
+        if body.decision not in (PlanReviewStatus.ACCEPTED, PlanReviewStatus.REJECTED):
+            raise RuleViolation("Decision must be accepted or rejected.")
+        with acting_as(actor):
+            return research_service.review_plan(plan_id, body.decision)
+
+    # Sources
+
+    @app.get(f"{PREFIX}/sources/search", tags=["sources"])
+    def search_sources(q: str = Query(min_length=2, max_length=200), limit: int = Query(10, ge=1, le=25),
+                       actor: Actor = person) -> dict:
+        with acting_as(actor):
+            r = source_service.search(q, limit=limit)
+            return {"query": r.query, "total_count": r.total_count, "notices": list(r.notices),
+                    "results": list(r.results)}
+
+    @app.get(f"{PREFIX}/research/sessions/{{session_id}}/sources", tags=["sources"])
+    def session_sources(session_id: int, actor: Actor = person) -> list[source_service.SessionSourceView]:
+        with acting_as(actor):
+            research_service.get_session(session_id)
+            return source_service.session_sources(session_id)
+
+    # Agents
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/agents/scout", tags=["agents"])
+    def start_scout(session_id: int, body: ScoutRequest | None = None, actor: Actor = person) -> dict:
+        """Run the Scout now and return its run (timeline) and the proposals it made."""
+        with acting_as(actor):
+            if runtime.count_active_runs(actor.user_id) >= MAX_ACTIVE_RUNS_PER_PERSON:
+                raise RuleViolation("You already have an agent running. Wait for it to finish or stop it.")
+            result = run_scout(session_id, max_proposals=(body or ScoutRequest()).max_proposals)
+            return {"run": runtime.get_run(result.run_id),
+                    "proposals": proposal_service.list_proposals(run_id=result.run_id)}
+
+    @app.get(f"{PREFIX}/agent-runs", tags=["agents"])
+    def list_runs(session_id: int | None = None, actor: Actor = person) -> list[runtime.RunView]:
+        with acting_as(actor):
+            return runtime.list_runs(research_session_id=session_id)
+
+    @app.get(f"{PREFIX}/agent-runs/{{run_id}}", tags=["agents"])
+    def get_run(run_id: int, actor: Actor = person) -> runtime.RunView:
+        with acting_as(actor):
+            return runtime.get_run(run_id)
+
+    @app.post(f"{PREFIX}/agent-runs/{{run_id}}/stop", tags=["agents"])
+    def stop_run(run_id: int, actor: Actor = person) -> dict:
+        with acting_as(actor):
+            return {"run_id": run_id, "status": runtime.request_stop(run_id)}
+
+    # Proposals (review inbox)
+
+    @app.get(f"{PREFIX}/research/sessions/{{session_id}}/proposals", tags=["proposals"])
+    def list_proposals(session_id: int, status: AgentProposalStatus | None = None,
+                       actor: Actor = person) -> list[proposal_service.ProposalView]:
+        with acting_as(actor):
+            research_service.get_session(session_id)
+            return proposal_service.list_proposals(research_session_id=session_id, status=status)
+
+    @app.post(f"{PREFIX}/proposals/{{proposal_id}}/approve", tags=["proposals"])
+    def approve(proposal_id: int, body: ReviewNote | None = None, actor: Actor = person) -> proposal_service.ProposalView:
+        with acting_as(actor):
+            return proposal_service.approve(proposal_id, (body or ReviewNote()).note)
+
+    @app.post(f"{PREFIX}/proposals/{{proposal_id}}/reject", tags=["proposals"])
+    def reject(proposal_id: int, body: ReviewNote | None = None, actor: Actor = person) -> proposal_service.ProposalView:
+        with acting_as(actor):
+            return proposal_service.reject(proposal_id, (body or ReviewNote()).note)
+
+
+app = create_app()

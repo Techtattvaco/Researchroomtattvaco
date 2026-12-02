@@ -2,6 +2,31 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.11.0-dev] — 2026-12-02 — AI-native Phase 0: API and agent runtime
+
+On branch `phase-0-foundations`. Details, live findings and next steps: `docs/AI_NATIVE_PHASE_0.md`.
+
+### Added
+- **HTTP API (FastAPI)** over the existing services, with 16 endpoints under `/api/v1`. Every request runs as the signed-in person, so the existing role checks apply.
+- **Supabase Auth token verification:**
+  - JWKS (ES256/RS256) or legacy HS256 signing.
+  - Roles still come from Research Room's users table.
+  - Only Google sign-in is trusted by default.
+- **Agent runtime:**
+  - Strict tool schemas and per-run limits on steps, tokens and time.
+  - A wrap-up warning, a finish-only final turn and a grace turn, so every run ends with a report.
+  - A stop switch, and a recorded step for every model call and tool call.
+- **Scout agent:** searches OpenAlex and proposes sources. It can only propose works its own searches returned, and search and proposal limits are enforced in code.
+- **Agent proposals:** agents propose, and people approve or reject. Approving registers the source with "agent-proposed" provenance.
+- **Tool calling:** Responses API, verified live on Groq `openai/gpt-oss-120b`. Every agent turn is budget-checked and logged in `ai_usage_logs`.
+- **Migration 0010:** adds `agent_runs`, `agent_steps` and `agent_proposals`, with row-level security on PostgreSQL.
+- `fastapi`, `uvicorn` and `PyJWT[crypto]` added to the requirements.
+- 55 new tests. Full suite: 447 passed.
+
+### Found live
+- Groq rejects tool calling combined with a JSON output format, so agents end with a validated `finish` tool call instead.
+- The current Groq key allows 8,000 tokens per minute, which is the main limit on agent speed.
+
 ## [0.10.2] — 2026-12-01 — Split Settings into My account and Administration
 
 ### Changed
