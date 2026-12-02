@@ -225,6 +225,73 @@ def _normalise(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+normalise_quote = _normalise
+
+
+def check_verbatim(excerpt: str, passage_text: str) -> None:
+    """Raise RuleViolation unless the excerpt is a verbatim part of the passage (spacing and
+    quote style aside) and within the excerpt length limit."""
+    excerpt = (excerpt or "").strip()
+    if len(excerpt) > MAX_EXCERPT_CHARS:
+        raise RuleViolation(f"Excerpts are limited to {MAX_EXCERPT_CHARS} characters; shorten the selection.")
+    if not excerpt or _normalise(excerpt) not in _normalise(passage_text):
+        raise RuleViolation("The excerpt must be copied exactly from the passage (you may shorten it, "
+                            "but not reword it).")
+
+
+@dataclass(frozen=True)
+class SessionPassage:
+    chunk_id: int
+    document_id: int
+    source_id: int
+    source_title: str
+    filename: str
+    text: str
+    page_number: int | None
+    page_label: str | None
+    section_reference: str | None
+
+    @property
+    def locator(self) -> tuple[str, str]:
+        return chunk_locator(self.page_number, self.page_label, self.section_reference)
+
+
+def session_passage(research_session_id: int, chunk_id: int) -> SessionPassage:
+    """A passage, only if its document belongs to a source registered to this research session."""
+    with session_scope() as s:
+        row = s.execute(
+            select(DocumentChunk, Document, Source.title)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .join(Source, Source.id == Document.source_id)
+            .join(SessionSource, SessionSource.source_id == Source.id)
+            .where(DocumentChunk.id == chunk_id, SessionSource.research_session_id == research_session_id)
+        ).first()
+        if row is None:
+            raise NotFoundError(f"Passage {chunk_id} is not in this research session's documents")
+        c, d, title = row
+        return SessionPassage(c.id, d.id, d.source_id, title, d.filename, c.text_content, c.page_number,
+                              c.page_label, c.section_reference)
+
+
+def search_session_passages(research_session_id: int, query: str, document_id: int | None = None,
+                            limit: int = 5) -> list[SessionPassage]:
+    """Keyword search (all terms) over passages of this session's documents."""
+    with session_scope() as s:
+        stmt = (select(DocumentChunk, Document, Source.title)
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .join(Source, Source.id == Document.source_id)
+                .join(SessionSource, SessionSource.source_id == Source.id)
+                .where(SessionSource.research_session_id == research_session_id))
+        if document_id is not None:
+            stmt = stmt.where(Document.id == document_id)
+        cond = match_all_terms([DocumentChunk.text_content], query)
+        if cond is None:
+            return []
+        rows = s.execute(stmt.where(cond).order_by(Document.id, DocumentChunk.chunk_index).limit(limit)).all()
+        return [SessionPassage(c.id, d.id, d.source_id, t, d.filename, c.text_content, c.page_number,
+                               c.page_label, c.section_reference) for c, d, t in rows]
+
+
 @requires("research.write")
 def evidence_from_chunk(research_session_id: int, chunk_id: int, excerpt: str, notes: str | None = None) -> int:
     """Record evidence from a document passage. The excerpt must be a verbatim part of the passage."""
@@ -236,11 +303,7 @@ def evidence_from_chunk(research_session_id: int, chunk_id: int, excerpt: str, n
         item = _chunk_item(chunk)
         source_id = doc.source_id
     excerpt = (excerpt or "").strip()
-    if len(excerpt) > MAX_EXCERPT_CHARS:
-        raise RuleViolation(f"Excerpts are limited to {MAX_EXCERPT_CHARS} characters; shorten the selection.")
-    if not excerpt or _normalise(excerpt) not in _normalise(item.text):
-        raise RuleViolation("The excerpt must be copied exactly from the passage (you may shorten it, "
-                            "but not reword it).")
+    check_verbatim(excerpt, item.text)
     locator_type, locator_value = item.locator
     return evidence_service.add_evidence(EvidenceInput(
         source_id=source_id, research_session_id=research_session_id, excerpt=excerpt,

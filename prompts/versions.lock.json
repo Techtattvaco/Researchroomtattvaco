@@ -19,6 +19,10 @@
     "version": 1,
     "sha256": "d52d0ebe9533db36b012f3adaf3c4398e7ab74009c37a406fa5161860b1f2de7"
   },
+  "reader_agent": {
+    "version": 1,
+    "sha256": "d6b99523f38654761f35ae8b1d39a3c87982ba7be1eadcca0dc2fbaed5ef6239"
+  },
   "research_plan": {
     "version": 1,
     "sha256": "c4c7a4539436270537c8fdede3a991b78d93002cd8739c1305fb718cba9366f4"
