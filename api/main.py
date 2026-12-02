@@ -64,8 +64,11 @@ def _sse(event: str, data) -> str:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Interactive docs are for development; production doesn't advertise its endpoints.
+    docs = settings.app_env != "production"
     app = FastAPI(title="Research Room API", version=API_VERSION,
-                  docs_url=f"{PREFIX}/docs", openapi_url=f"{PREFIX}/openapi.json")
+                  docs_url=f"{PREFIX}/docs" if docs else None, redoc_url=None,
+                  openapi_url=f"{PREFIX}/openapi.json" if docs else None)
     if settings.api_cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.api_cors_origins),
                            allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])

@@ -377,3 +377,19 @@ def test_events_end_for_a_run_cut_off_by_a_restart(oidc, fast_events):
         run.status, run.created_at = "running", datetime.now(timezone.utc) - timedelta(minutes=11)
     events = _events(oidc.get(f"/api/v1/agent-runs/{run_id}/events", headers=h).text)
     assert events[-1] == ("done", {"status": "running", "stale": True})
+
+
+def test_api_docs_only_outside_production(monkeypatch, migrated_db):
+    import dataclasses
+
+    from api import main
+    from config import get_settings
+
+    reset_settings_cache()
+    assert TestClient(create_app()).get("/api/v1/openapi.json").status_code == 200
+    production = dataclasses.replace(get_settings(), app_env="production")
+    monkeypatch.setattr(main, "get_settings", lambda: production)
+    client = TestClient(create_app())
+    assert client.get("/api/v1/openapi.json").status_code == 404
+    assert client.get("/api/v1/docs").status_code == 404
+    assert client.get("/api/v1/health").status_code == 200

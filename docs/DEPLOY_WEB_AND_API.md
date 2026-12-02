@@ -1,0 +1,60 @@
+# Deploying the web app (Vercel) and API (Render)
+
+The Next.js web app (`web/`) calls the FastAPI service (`api/`) from its server, with the
+signed-in person's Supabase token. The browser only ever talks to the web app.
+
+```
+Browser ──► Vercel: web app (Seoul, icn1) ──► Render: API (Singapore) ──► Supabase Postgres (Seoul)
+   │                                                                 ▲
+   └──── Google sign-in ──► Supabase Auth ───────────────────────────┘ (API checks tokens via JWKS)
+```
+
+The Streamlit app keeps running on Streamlit Community Cloud from the same `main` branch and
+the same database; nothing here changes it.
+
+## 1. API on Render
+
+1. Sign in at render.com with GitHub and allow access to the repository.
+2. **New → Blueprint**, pick the repository, branch `main`. Render reads `render.yaml`.
+3. It asks for three values (copy them from your local `.env`; never commit them):
+   - `SUPABASE_URL`: `https://<project-ref>.supabase.co`
+   - `DATABASE_URL`: the Supabase pooler URL (the same one the Streamlit app uses)
+   - `GROQ_API_KEY`
+4. **Apply**. When the deploy finishes, open `https://<service>.onrender.com/api/v1/health`.
+   Expect `{"status":"ok","database":"ok",...}`. `needs_migration` means the database is
+   behind the code: run `alembic upgrade head` once, deliberately (it is not automatic).
+
+Free plan: the service sleeps after 15 minutes without requests, and the next request
+waits ~30-60 s while it wakes. An agent run in progress keeps it awake. A restart or a
+redeploy cuts off a run in progress; the web app then says the run was cut off.
+
+## 2. Web app on Vercel
+
+1. Sign in at vercel.com with GitHub. **Add New → Project**, import the repository.
+2. **Root Directory: `web`** (important). The framework is detected as Next.js.
+3. Environment variables (Production):
+   - `NEXT_PUBLIC_SUPABASE_URL`: `https://<project-ref>.supabase.co`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: Supabase → Project Settings → API Keys
+   - `API_URL`: the Render address, e.g. `https://research-room-api.onrender.com`
+4. **Deploy**. The functions run in Seoul (`web/vercel.json`), next to the database.
+
+## 3. Tell Supabase about the web app's address
+
+Supabase → Authentication → URL Configuration:
+
+- **Site URL**: the Vercel address, e.g. `https://<project>.vercel.app`
+- **Redirect URLs**: add `https://<project>.vercel.app/**` and keep `http://localhost:3000/**`
+  for local development.
+
+Without this, Google sign-in on the deployed app returns to localhost or is refused.
+Nothing changes in Google Cloud: Google only ever redirects to Supabase's callback.
+
+## 4. Check
+
+1. Open the Vercel address, sign in with Google, open a research session.
+2. Run the Scout: steps should appear live. Approve a proposal; it appears under Sources.
+
+## Who can get in
+
+The same rule as the Streamlit app: only people an admin has added in Research Room, with
+the role stored there. Only Google sign-in is accepted (`SUPABASE_AUTH_PROVIDERS`).

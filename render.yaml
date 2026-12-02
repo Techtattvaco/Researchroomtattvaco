@@ -1,0 +1,36 @@
+# Render blueprint: the Research Room API (FastAPI). See docs/DEPLOY_WEB_AND_API.md.
+# Secrets and project-specific values use `sync: false`: Render asks for them when the
+# blueprint is first applied, and they are never stored in this repository.
+services:
+  - type: web
+    name: research-room-api
+    runtime: python
+    region: singapore        # nearest Render region to the Supabase database (Seoul)
+    plan: free               # sleeps after 15 min idle; first request then takes ~30-60 s
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.lock
+    # No automatic migrations: upgrade the database deliberately (alembic upgrade head).
+    startCommand: uvicorn api.main:create_app --factory --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.18
+      - key: APP_ENV
+        value: production
+      - key: AUTH_MODE
+        value: oidc
+      - key: AI_PROVIDER
+        value: groq
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: AI_DAILY_TOKEN_LIMIT
+        value: "2000000"
+      - key: LOG_FORMAT
+        value: json
+      - key: SUPABASE_URL          # https://<project-ref>.supabase.co
+        sync: false
+      - key: DATABASE_URL          # same Supabase pooler URL the Streamlit app uses
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
