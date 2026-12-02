@@ -10,15 +10,21 @@ Phase 4 moves runs to a background worker.
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import json
+import time
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents import runtime
 from agents.scout import run_scout
+from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from config import get_settings
 from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as
@@ -41,6 +47,19 @@ from services.user_service import AccessNotGranted, NotSignedIn
 API_VERSION = "0.1.0"
 PREFIX = "/api/v1"
 MAX_ACTIVE_RUNS_PER_PERSON = 1
+EVENTS_POLL_SECONDS = 1.0
+EVENTS_HEARTBEAT_SECONDS = 15.0
+EVENTS_MAX_SECONDS = 600  # a run is cut off well before this (Scout: 90 s)
+TERMINAL_RUN_STATUSES = {"completed", "failed", "stopped"}
+
+
+def _is_stale(view: runtime.RunView) -> bool:
+    created = view.created_at if view.created_at.tzinfo else view.created_at.replace(tzinfo=timezone.utc)
+    return created < datetime.now(timezone.utc) - runtime.STALE_AFTER
+
+
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data))}\n\n"
 
 
 def create_app() -> FastAPI:
@@ -94,6 +113,7 @@ class PlanDecision(BaseModel):
 class ScoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_proposals: int = Field(default=5, ge=1, le=10)
+    wait: bool = Field(default=True, description="false: return at once and follow /agent-runs/{id}/events")
 
 
 class ReviewNote(BaseModel):
@@ -187,11 +207,19 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.post(f"{PREFIX}/research/sessions/{{session_id}}/agents/scout", tags=["agents"])
     def start_scout(session_id: int, body: ScoutRequest | None = None, actor: Actor = person) -> dict:
-        """Run the Scout now and return its run (timeline) and the proposals it made."""
+        """Run the Scout and return its run (timeline) and the proposals it made.
+
+        With ``wait: false`` the run continues in the background and this returns at once with
+        the queued run; follow it with ``GET /agent-runs/{id}/events``.
+        """
+        body = body or ScoutRequest()
         with acting_as(actor):
             if runtime.count_active_runs(actor.user_id) >= MAX_ACTIVE_RUNS_PER_PERSON:
                 raise RuleViolation("You already have an agent running. Wait for it to finish or stop it.")
-            result = run_scout(session_id, max_proposals=(body or ScoutRequest()).max_proposals)
+            if not body.wait:
+                run_id = start_scout_in_background(session_id, max_proposals=body.max_proposals)
+                return {"run": runtime.get_run(run_id), "proposals": []}
+            result = run_scout(session_id, max_proposals=body.max_proposals)
             return {"run": runtime.get_run(result.run_id),
                     "proposals": proposal_service.list_proposals(run_id=result.run_id)}
 
@@ -204,6 +232,48 @@ def _register_routes(app: FastAPI) -> None:
     def get_run(run_id: int, actor: Actor = person) -> runtime.RunView:
         with acting_as(actor):
             return runtime.get_run(run_id)
+
+    @app.get(f"{PREFIX}/agent-runs/{{run_id}}/events", tags=["agents"])
+    async def run_events(run_id: int, request: Request, actor: Actor = person) -> StreamingResponse:
+        """Live progress as server-sent events: ``run`` (status and counters), ``step`` (each new
+        timeline step, in order), then ``done`` when the run has ended. Closes after ``done``."""
+
+        def snapshot() -> runtime.RunView:
+            with acting_as(actor):
+                return runtime.get_run(run_id)
+
+        first = await run_in_threadpool(snapshot)  # raises NotFound before the stream starts
+
+        async def stream():
+            view, sent_seq, last_run, idle = first, 0, None, 0.0
+            deadline = time.monotonic() + EVENTS_MAX_SECONDS
+            while True:
+                for step in view.steps:
+                    if step.seq > sent_seq:
+                        sent_seq = step.seq
+                        yield _sse("step", step)
+                run_part = {k: v for k, v in jsonable_encoder(view).items() if k != "steps"}
+                if run_part != last_run:
+                    last_run = run_part
+                    yield _sse("run", run_part)
+                    idle = 0.0
+                if view.status in TERMINAL_RUN_STATUSES:
+                    yield _sse("done", {"status": view.status})
+                    return
+                if _is_stale(view):  # cut off by a restart; it will never finish
+                    yield _sse("done", {"status": view.status, "stale": True})
+                    return
+                if time.monotonic() > deadline or await request.is_disconnected():
+                    return
+                await asyncio.sleep(EVENTS_POLL_SECONDS)
+                idle += EVENTS_POLL_SECONDS
+                if idle >= EVENTS_HEARTBEAT_SECONDS:  # keeps proxies from closing a quiet stream
+                    idle = 0.0
+                    yield ": keep-alive\n\n"
+                view = await run_in_threadpool(snapshot)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.post(f"{PREFIX}/agent-runs/{{run_id}}/stop", tags=["agents"])
     def stop_run(run_id: int, actor: Actor = person) -> dict:

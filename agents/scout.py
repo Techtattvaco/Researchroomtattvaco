@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agents.runtime import AgentDefinition, Limits, RunContext, RunResult, Tool, create_run, execute_run
+from agents.runtime import (AgentDefinition, Limits, RunContext, RunResult, Tool, create_run, execute_in_background,
+                            execute_run)
 from core.access import requires
 from core.enums import PlanReviewStatus
 from prompts.scout_agent import SCOUT_AGENT
@@ -103,6 +104,23 @@ SCOUT = AgentDefinition(
 def run_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
               limits: Limits | None = None, llm: LLMService | None = None) -> RunResult:
     """Start and run the Scout for a session, synchronously (Phase 0; Phase 4 moves runs to a worker)."""
+    run_id, kwargs = _prepare(research_session_id, max_proposals, limits)
+    return execute_run(SCOUT, run_id, llm=llm, **kwargs)
+
+
+@requires("research.write")
+def start_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
+                limits: Limits | None = None, llm: LLMService | None = None) -> int:
+    """Create the Scout's run and execute it in the background; returns the run id at once.
+
+    Problems found before the run starts (session not found, no permission) raise here.
+    """
+    run_id, kwargs = _prepare(research_session_id, max_proposals, limits)
+    execute_in_background(SCOUT, run_id, llm=llm, **kwargs)
+    return run_id
+
+
+def _prepare(research_session_id: int, max_proposals: int, limits: Limits | None) -> tuple[int, dict]:
     max_proposals = max(1, min(max_proposals, 10))
     detail = research_service.get_session(research_session_id)
     plan = research_service.latest_plan(research_session_id)
@@ -115,8 +133,7 @@ def run_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
 
     run_id = create_run(SCOUT, goal=f"Find and propose sources for: {detail.research_question}",
                         research_session_id=research_session_id, limits=limits)
-    return execute_run(
-        SCOUT, run_id, llm=llm,
+    return run_id, dict(
         variables={"title": detail.title, "question": detail.research_question, "themes": theme_text,
                    "registered": registered, "max_proposals": str(max_proposals)},
         scratch={"registered": {(v.provider, v.external_id) for v in registered_views if v.external_id},

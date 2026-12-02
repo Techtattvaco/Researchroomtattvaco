@@ -454,3 +454,16 @@ def test_strict_schema_keeps_a_property_named_title():
 def test_fingerprint_changes_when_a_tool_changes():
     changed = AgentDefinition(SCOUT.name, SCOUT.template, SCOUT.tools[:1])
     assert changed.fingerprint != SCOUT.fingerprint
+
+
+def test_background_run_that_cannot_start_is_marked_failed(migrated_db, monkeypatch):
+    from agents import runtime
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("setup failed")
+
+    monkeypatch.setattr(runtime, "execute_run", broken)
+    run_id = runtime.create_run(SCOUT, goal="g")
+    runtime.execute_in_background(SCOUT, run_id, variables={}).join(timeout=5)
+    view = runtime.get_run(run_id)
+    assert view.status == "failed" and view.error == "The agent could not start."

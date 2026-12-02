@@ -289,3 +289,91 @@ def test_cors_only_for_configured_origins(monkeypatch, migrated_db):
 
 
 assert ToolCall  # re-exported helpers are used above
+
+
+# --- Background runs and live progress (Phase 1) ---------------------------------------------------
+
+
+def _events(text: str) -> list[tuple[str, dict]]:
+    import json
+
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines() if not line.startswith(":"))
+        if "event" in lines:
+            out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+@pytest.fixture
+def fast_events(monkeypatch):
+    from api import main
+
+    monkeypatch.setattr(main, "EVENTS_POLL_SECONDS", 0.02)
+
+
+def test_scout_in_background_streams_its_timeline(oidc, fake_ai, fast_events):
+    h = bearer(token("res@example.test"))
+    sid = oidc.post("/api/v1/research/sessions", json=NEW_SESSION, headers=h).json()["id"]
+    fake_ai([[call("search_sources", {"query": "monsoon trade"})],
+             [call("propose_source", {"source_id": "W1", "reason": "Core study."}, "a")],
+             [FINISH]])
+
+    r = oidc.post(f"/api/v1/research/sessions/{sid}/agents/scout", json={"wait": False}, headers=h)
+    assert r.status_code == 200, r.text
+    run_id = r.json()["run"]["id"]
+    assert r.json()["proposals"] == []
+
+    with oidc.stream("GET", f"/api/v1/agent-runs/{run_id}/events", headers=h) as s:
+        assert s.headers["content-type"].startswith("text/event-stream")
+        events = _events("".join(s.iter_text()))
+
+    kinds = [e for e, _ in events]
+    assert "run" in kinds and kinds[-1] == "done" and kinds.count("done") == 1
+    assert events[-1][1] == {"status": "completed"}
+    steps = [d for e, d in events if e == "step"]
+    assert [st["seq"] for st in steps] == list(range(1, len(steps) + 1)), "each step once, in order"
+    assert steps[-1]["kind"] == "finish"
+    assert oidc.get(f"/api/v1/agent-runs/{run_id}", headers=h).json()["steps"] == steps
+    assert len(oidc.get(f"/api/v1/research/sessions/{sid}/proposals", headers=h).json()) == 1
+
+
+def test_run_events_are_private_and_need_sign_in(oidc, fake_ai, fast_events):
+    add_user("other@example.test", "researcher")
+    mine = bearer(token("res@example.test"))
+    sid = oidc.post("/api/v1/research/sessions", json=NEW_SESSION, headers=mine).json()["id"]
+    fake_ai([[FINISH]])
+    run_id = oidc.post(f"/api/v1/research/sessions/{sid}/agents/scout", headers=mine).json()["run"]["id"]
+    assert oidc.get(f"/api/v1/agent-runs/{run_id}/events").status_code == 401
+    theirs = oidc.get(f"/api/v1/agent-runs/{run_id}/events", headers=bearer(token("other@example.test")))
+    assert theirs.status_code == 404
+    done = _events(oidc.get(f"/api/v1/agent-runs/{run_id}/events", headers=mine).text)
+    assert done[-1] == ("done", {"status": "completed"}), "a finished run replays its timeline and closes"
+
+
+def test_background_scout_rejects_unknown_session_before_starting(oidc, fake_ai):
+    h = bearer(token("res@example.test"))
+    r = oidc.post("/api/v1/research/sessions/99999/agents/scout", json={"wait": False}, headers=h)
+    assert r.status_code == 404
+    assert oidc.get("/api/v1/agent-runs", headers=h).json() == []
+
+
+def test_events_end_for_a_run_cut_off_by_a_restart(oidc, fast_events):
+    from datetime import datetime, timedelta, timezone
+
+    from agents.runtime import create_run
+    from agents.scout import SCOUT
+    from core.access import Actor, acting_as
+    from core.models import AgentRun
+
+    h = bearer(token("res@example.test"))
+    sid = oidc.post("/api/v1/research/sessions", json=NEW_SESSION, headers=h).json()["id"]
+    with session_scope() as s:
+        uid = s.query(User).filter_by(email="res@example.test").one().id
+    with acting_as(Actor(uid, "res@example.test", "res", "researcher")):
+        run_id = create_run(SCOUT, goal="cut off", research_session_id=sid)
+    with session_scope() as s:
+        run = s.get(AgentRun, run_id)
+        run.status, run.created_at = "running", datetime.now(timezone.utc) - timedelta(minutes=11)
+    events = _events(oidc.get(f"/api/v1/agent-runs/{run_id}/events", headers=h).text)
+    assert events[-1] == ("done", {"status": "running", "stale": True})

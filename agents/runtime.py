@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
-from core.access import current_actor, requires
+from core.access import acting_as, current_actor, requires
 from core.database import session_scope
 from core.enums import AgentRunStatus, AgentStepKind
 from core.exceptions import AIError, ResearchRoomError
@@ -303,6 +304,34 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
         log.exception("agent run %s crashed", run_id)
         record(AgentStepKind.ERROR, data={"message": "Internal error", "type": exc.__class__.__name__})
         return finish(AgentRunStatus.FAILED, error="The agent hit an internal error and was stopped.")
+
+
+@requires("research.write")
+def execute_in_background(agent: AgentDefinition, run_id: int, *, variables: dict[str, str],
+                          llm: LLMService | None = None, scratch: dict[str, Any] | None = None) -> threading.Thread:
+    """Start ``execute_run`` on a background thread, as the current person, and return at once.
+
+    Follow progress with ``get_run`` (the timeline is written step by step). The thread is
+    in-process: a server restart cuts the run off, and ``count_active_runs`` then treats it as
+    stale. Phase 4 moves runs to a durable worker.
+    """
+    actor = current_actor()
+
+    def work() -> None:
+        with acting_as(actor):
+            try:
+                execute_run(agent, run_id, variables=variables, llm=llm, scratch=scratch)
+            except Exception:  # execute_run handles errors inside the loop; this is the setup phase
+                log.exception("agent run %s could not start", run_id)
+                with session_scope() as s:
+                    r = s.get(AgentRun, run_id)
+                    if r is not None and r.status in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value):
+                        r.status, r.finished_at = AgentRunStatus.FAILED.value, _now()
+                        r.error = "The agent could not start."
+
+    thread = threading.Thread(target=work, name=f"agent-run-{run_id}", daemon=True)
+    thread.start()
+    return thread
 
 
 def _run_tool(tool: Tool | None, name: str, arguments: str, ctx: RunContext) -> dict | list:
