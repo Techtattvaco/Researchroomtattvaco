@@ -102,6 +102,46 @@ export type RunView = {
   steps: StepView[];
 };
 
+// --- Copilot (Phase 2) ---
+
+export type CopilotRecord =
+  | {
+      key: string;
+      kind: "evidence";
+      id: number;
+      source_id: number;
+      source_title: string;
+      excerpt: string;
+      locator: string | null;
+      retracted: boolean;
+    }
+  | {
+      key: string;
+      kind: "claim";
+      id: number;
+      text: string;
+      status: string;
+      confidence: string;
+      evidence: { key: string; relationship: string }[];
+    };
+
+export type CopilotSentence = { text: string; citations: string[]; status: "cited" | "not_found" };
+
+export type CopilotMessage = {
+  id: number;
+  role: "person" | "copilot";
+  status: "completed" | "failed";
+  content: string;
+  sentences: CopilotSentence[];
+  records: Record<string, CopilotRecord>;
+  removed: number;
+  retrieval: { terms: string[]; evidence: number; claims: number; whole_session: boolean } | null;
+  error: string | null;
+  created_at: string;
+};
+
+export type CopilotConversation = { corpus: { evidence: number; claims: number }; messages: CopilotMessage[] };
+
 // --- Transport ---
 
 function apiUrl(): string {
@@ -156,13 +196,20 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
 export const apiGet = <T>(path: string) => request<T>("GET", path);
 export const apiPost = <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {});
 
-/** Opens a streaming GET (server-sent events). Returns the upstream Response, or an ApiError. */
-export async function apiStream(path: string, signal: AbortSignal): Promise<Response | ApiError> {
+/** Opens a server-sent events stream (GET, or POST with a JSON body). Returns the upstream
+ *  Response, or an ApiError. */
+export async function apiStream(path: string, signal: AbortSignal, body?: unknown): Promise<Response | ApiError> {
   const token = await accessToken();
   if (!token) return NOT_SIGNED_IN;
   try {
     return await fetch(`${apiUrl()}/api/v1${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "text/event-stream",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
       signal,
     });

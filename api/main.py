@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -39,10 +40,13 @@ from core.exceptions import (
     ResearchRoomError,
 )
 from schemas.research import ResearchInput
-from services import llm_service, proposal_service, research_service, source_service, user_service
+from core.logging_config import get_logger
+from services import copilot_service, llm_service, proposal_service, research_service, source_service, user_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
 from services.user_service import AccessNotGranted, NotSignedIn
+
+log = get_logger("api")
 
 API_VERSION = "0.1.0"
 PREFIX = "/api/v1"
@@ -127,6 +131,12 @@ class ResearchRunRequest(BaseModel):
 class ReviewNote(BaseModel):
     model_config = ConfigDict(extra="forbid")
     note: str | None = Field(default=None, max_length=2000)
+
+
+class CopilotQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # The service trims whitespace and applies the real limits with a readable message.
+    message: str = Field(max_length=copilot_service.MAX_MESSAGE_CHARS * 2)
 
 
 class Me(BaseModel):
@@ -298,6 +308,73 @@ def _register_routes(app: FastAPI) -> None:
     def stop_run(run_id: int, actor: Actor = person) -> dict:
         with acting_as(actor):
             return {"run_id": run_id, "status": runtime.request_stop(run_id)}
+
+    # Copilot (Phase 2)
+
+    @app.get(f"{PREFIX}/research/sessions/{{session_id}}/copilot", tags=["copilot"])
+    def copilot_conversation(session_id: int, actor: Actor = person) -> dict:
+        """The signed-in person's own Copilot conversation for this session, and how many
+        evidence records and claims the Copilot can draw on."""
+        with acting_as(actor):
+            research_service.get_session(session_id)
+            return {"corpus": copilot_service.corpus(session_id),
+                    "messages": copilot_service.conversation(session_id)}
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/copilot/messages", tags=["copilot"])
+    async def ask_copilot(session_id: int, body: CopilotQuestion, actor: Actor = person) -> StreamingResponse:
+        """Ask the Copilot a question; the answer streams as server-sent events:
+        ``question``, ``retrieval`` (the records it may cite), one ``sentence`` per checked
+        sentence, then ``done`` (the stored answer) or ``error``. Only sentences that cite stored
+        records, or say "not found", are ever sent.
+
+        Problems found before answering (no permission, unknown session, AI unavailable, an
+        answer already running) are ordinary HTTP errors. Once started, the answer runs to the
+        end and is stored even if the connection drops."""
+
+        def prepare() -> copilot_service.Prepared:
+            with acting_as(actor):
+                return copilot_service.begin(session_id, body.message)
+
+        prepared = await run_in_threadpool(prepare)
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def send(item) -> None:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:  # the event loop is gone (shutdown); the answer is still stored
+                pass
+
+        def produce() -> None:
+            # Its own thread, acting as the person throughout: the actor is a context variable,
+            # which would not survive a threadpool hop per chunk.
+            with acting_as(actor):
+                try:
+                    for event in copilot_service.answer(prepared):
+                        send(event)
+                except ResearchRoomError as exc:
+                    send(("error", {"message": exc.user_message}))
+                except Exception:
+                    log.exception("copilot answer crashed (session %s)", session_id)
+                    send(("error", {"message": "The Copilot hit an internal error."}))
+                finally:
+                    send(None)
+
+        threading.Thread(target=produce, name=f"copilot-{session_id}", daemon=True).start()
+
+        async def stream():
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=EVENTS_HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:  # the model may think (or wait on a rate limit) first
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is None:
+                    return
+                yield _sse(*item)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     # Proposals (review inbox)
 

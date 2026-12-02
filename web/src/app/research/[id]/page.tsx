@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AppHeader } from "@/components/app-header";
-import { Badge, card, Empty, ErrorNote, humanize, Section, statusTone } from "@/components/ui";
+import { Badge, buttonClass, card, Empty, ErrorNote, humanize, Section, statusTone } from "@/components/ui";
 import {
   apiGet,
   getMe,
@@ -62,6 +62,9 @@ async function Studio({ params }: { params: Params }) {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold">{session.title}</h1>
         <Badge>{humanize(session.status)}</Badge>
+        <Link href={`/research/${sid}/copilot`} className={`ml-auto ${buttonClass.secondary}`}>
+          Ask the Copilot
+        </Link>
       </div>
       <p className="mt-2 text-zinc-700 dark:text-zinc-300">{session.research_question}</p>
       <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-zinc-600 dark:text-zinc-400">

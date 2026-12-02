@@ -41,6 +41,8 @@ from core.enums import (
     ClaimStatus,
     ClaimType,
     ConfidenceLevel,
+    CopilotMessageStatus,
+    CopilotRole,
     CreativeStatus,
     DiscoveryStatus,
     DossierStatus,
@@ -710,3 +712,33 @@ class AgentProposal(TimestampMixin, Base):
     review_note: Mapped[str | None] = mapped_column(Text)
     # Set when an approved proposal has been applied (e.g. the registered source id).
     result_ref: Mapped[str | None] = mapped_column(String(200))
+
+
+# --- Copilot (AI-native Phase 2) ----------------------------------------------------------
+
+
+class CopilotMessage(CreatedAtMixin, Base):
+    """One message in a person's Copilot conversation about a research session.
+
+    Each conversation is private to the person who had it. A Copilot answer stores only the
+    sentences that passed the grounding check (each cites stored evidence or claims, or says
+    "not found"), plus a snapshot of the records it cited. ``data`` holds those sentences,
+    the cited records, what was searched and how many sentences were removed.
+    """
+
+    __tablename__ = "copilot_messages"
+    __table_args__ = (
+        enum_check("role", CopilotRole),
+        enum_check("status", CopilotMessageStatus),
+        Index("ix_copilot_messages_session_person", "research_session_id", "created_by", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    research_session_id: Mapped[int] = mapped_column(fk("research_sessions.id", "CASCADE"))
+    created_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    role: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default=CopilotMessageStatus.COMPLETED.value)
+    content: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))

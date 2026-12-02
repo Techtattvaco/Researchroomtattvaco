@@ -10,6 +10,7 @@ as AI-generated and must never treat it as evidence or as a verified fact.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Generic, TypeVar
@@ -19,11 +20,11 @@ from pydantic import BaseModel
 from config import Settings, get_settings
 from core.database import session_scope
 from core.enums import AIRunStatus
-from core.exceptions import AIBudgetExceededError, AIConfigurationError, AIError, AIRefusalError
+from core.exceptions import AIBudgetExceededError, AIConfigurationError, AIError, AIRefusalError, AIResponseError
 from core.logging_config import get_logger
 from core.models import AIUsageLog
 from core.access import requires
-from integrations.llm import LLMClient, LLMUsage, ToolSpec, ToolTurn
+from integrations.llm import LLMClient, LLMUsage, StreamEnd, ToolSpec, ToolTurn, user_item
 from prompts import HEALTH_CHECK, PromptTemplate
 from repositories import ai_usage_repository as repo
 
@@ -47,6 +48,17 @@ class AIRun(Generic[T]):
 class ToolStep:
     turn: ToolTurn
     cost_usd: float | None
+    usage_log_id: int
+
+
+@dataclass(frozen=True)
+class StreamedText:
+    """The last item of ``LLMService.stream_text``: what the call used and where it was logged."""
+
+    model: str
+    usage: LLMUsage
+    cost_usd: float | None
+    latency_ms: int
     usage_log_id: int
 
 
@@ -222,6 +234,58 @@ class LLMService:
                  operation, template.name, template.version, [c.name for c in turn.tool_calls],
                  turn.usage.input_tokens, turn.usage.output_tokens, turn.latency_ms)
         return ToolStep(turn=turn, cost_usd=cost, usage_log_id=entry.id)
+
+    def stream_text(
+        self,
+        template: PromptTemplate,
+        *,
+        operation: str,
+        variables: dict[str, str],
+        research_session_id: int | None = None,
+    ) -> Iterator[str | StreamedText]:
+        """A streamed plain-text answer: text deltas, then one ``StreamedText``.
+
+        Same budget check and usage logging as ``run``: one ``ai_usage_logs`` row per call,
+        written when the stream ends or fails. The text is unreviewed model output; callers
+        must check it before showing or storing it (the Copilot drops uncited sentences).
+        """
+        model = self._settings.ai_model
+        if not model:
+            raise AIConfigurationError(f"{self._settings.provider.model_env} is not set")
+        rendered = template.render(**variables)
+        self._check_budget(template, operation, research_session_id)
+        client = self.client
+        base = dict(operation=operation, provider=client.provider, model=model, prompt_name=template.name,
+                    prompt_version=template.version, prompt_hash=template.content_hash,
+                    research_session_id=research_session_id)
+        end: StreamEnd | None = None
+        try:
+            for item in client.stream_text(model=model, instructions=rendered.instructions,
+                                           input_items=[user_item(rendered.input_text)],
+                                           max_output_tokens=template.max_output_tokens):
+                if isinstance(item, StreamEnd):
+                    end = item
+                else:
+                    yield item
+            if end is None:
+                raise AIResponseError("The stream ended without a final response")
+        except AIError as exc:
+            status = AIRunStatus.REFUSED if isinstance(exc, AIRefusalError) else AIRunStatus.FAILED
+            self._record(AIUsageLog(**base, status=status, error_type=exc.__class__.__name__))
+            log.warning("AI stream failed: operation=%s prompt=%s v%s error=%s",
+                        operation, template.name, template.version, exc.__class__.__name__)
+            raise
+        cost = estimate_cost(end.usage, self._settings)
+        entry = self._record(AIUsageLog(
+            **{**base, "model": end.model}, status=AIRunStatus.SUCCEEDED, response_id=end.response_id,
+            input_tokens=end.usage.input_tokens, output_tokens=end.usage.output_tokens,
+            total_tokens=end.usage.total_tokens, cost_usd=cost, latency_ms=end.latency_ms,
+        ))
+        log.info("AI stream ok: operation=%s prompt=%s v%s tokens=%s/%s latency=%sms",
+                 operation, template.name, template.version,
+                 end.usage.input_tokens, end.usage.output_tokens, end.latency_ms)
+        yield StreamedText(model=end.model, usage=end.usage, cost_usd=cost, latency_ms=end.latency_ms,
+                           usage_log_id=entry.id)
 
     def _check_budget(self, template: PromptTemplate, operation: str, research_session_id: int | None) -> None:
         settings = self._settings
