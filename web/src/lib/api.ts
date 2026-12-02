@@ -220,3 +220,57 @@ export async function apiStream(path: string, signal: AbortSignal, body?: unknow
 
 /** The signed-in person, fetched once per request however many components ask. */
 export const getMe = cache(() => apiGet<Me>("/me"));
+
+// --- Phase 3: documents, evidence, claims, review inbox ---
+
+export type DocumentItem = {
+  id: number;
+  source_id: number;
+  source_title: string;
+  filename: string;
+  kind: "PDF" | "DOCX";
+  status: "pending" | "processing" | "completed" | "failed";
+  page_count: number | null;
+  chunk_count: number;
+  size_bytes: number | null;
+  error: string | null;
+  created_at: string;
+};
+
+export type EvidenceItem = {
+  id: number;
+  source_id: number;
+  source_title: string;
+  excerpt: string;
+  locator_type: string | null;
+  locator_value: string | null;
+  notes: string | null;
+  created_at: string;
+  source_retracted: boolean;
+  document_chunk_id: number | null;
+};
+
+export type ClaimLink = { id: number; relationship: string; reviewer_notes: string | null; evidence: EvidenceItem };
+
+export type ClaimDetail = {
+  id: number;
+  claim_text: string;
+  claim_type: string;
+  verification_status: string;
+  confidence_level: string;
+  origin: "manual" | "ai_extracted";
+  links: ClaimLink[];
+};
+
+export type InboxProposal = Proposal & { kind: string; research_session_id: number | null; session_title: string | null };
+
+/** Fetches a binary file from the API (e.g. a document download). Returns the upstream Response. */
+export async function apiDownload(path: string): Promise<Response | ApiError> {
+  const token = await accessToken();
+  if (!token) return NOT_SIGNED_IN;
+  try {
+    return await fetch(`${apiUrl()}/api/v1${path}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  } catch {
+    return UNREACHABLE;
+  }
+}

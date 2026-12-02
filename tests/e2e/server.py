@@ -41,7 +41,7 @@ os.environ.update({
     "GROQ_API_KEY": "e2e-not-a-real-key",
     "GROQ_MODEL": "fake-model",
     "AI_DAILY_TOKEN_LIMIT": "",
-    "API_CORS_ORIGINS": "",
+    "API_CORS_ORIGINS": os.environ.get("E2E_WEB_ORIGIN", "http://localhost:3100"),  # browser uploads
     "BOOTSTRAP_ADMIN_EMAIL": "",
     "LOG_FORMAT": "text",
 })
@@ -92,9 +92,52 @@ class ScriptedModel:
         time.sleep(TURN_DELAY)
         return LLMResult(schema.model_validate(PLAN), "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
 
-    def generate_with_tools(self, *, input_items, **kwargs) -> ToolTurn:
+    def generate_with_tools(self, *, input_items, tools, **kwargs) -> ToolTurn:
         time.sleep(TURN_DELAY)
-        results = sum(1 for i in input_items if i.get("type") == "function_call_output")
+        names = {t.name for t in tools}
+        outputs = [json.loads(i["output"]) for i in input_items if i.get("type") == "function_call_output"]
+        if names == {"finish"}:
+            calls = [self._finish(input_items)]
+        elif "search_passages" in names:
+            calls = self._reader(outputs)
+        elif "list_evidence" in names:
+            calls = self._analyst(outputs)
+        else:
+            calls = self._scout(len(outputs))
+        items = tuple({"type": "function_call", "call_id": c.call_id, "name": c.name, "arguments": c.arguments}
+                      for c in calls)
+        return ToolTurn(tuple(calls), None, items, "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
+
+    @staticmethod
+    def _finish(input_items) -> ToolCall:
+        return ToolCall("f0", "finish", json.dumps({"summary": "Done.", "queries_tried": [], "gaps": []}))
+
+    @staticmethod
+    def _reader(outputs) -> list[ToolCall]:
+        if not outputs:
+            return [ToolCall("r1", "search_passages", json.dumps({"query": "August", "document_id": None}))]
+        if len(outputs) == 1 and outputs[0].get("results"):
+            passage = outputs[0]["results"][0]["passage_id"]
+            return [ToolCall("r2", "propose_evidence", json.dumps({
+                "passage_id": passage, "quote": "Ships probably left the port in late August",
+                "reason": "Gives the month ships sailed."}))]
+        return [ToolCall("r3", "finish", json.dumps({"summary": "Proposed one quote.", "documents_read": ["port.pdf"],
+                                                     "gaps": []}))]
+
+    @staticmethod
+    def _analyst(outputs) -> list[ToolCall]:
+        if not outputs:
+            return [ToolCall("a1", "list_evidence", "{}")]
+        if len(outputs) == 1 and outputs[0].get("evidence"):
+            evidence_id = outputs[0]["evidence"][0]["id"]
+            return [ToolCall("a2", "propose_claim", json.dumps({
+                "claim_text": "Ships probably left the port in late August.", "claim_type": "factual",
+                "reason": "Dates the departure.",
+                "evidence": [{"evidence_id": evidence_id, "relationship": "supports", "basis": "late August"}]}))]
+        return [ToolCall("a3", "finish", json.dumps({"summary": "Proposed one claim.", "open_questions": []}))]
+
+    @staticmethod
+    def _scout(results: int) -> list[ToolCall]:
         if results == 0:
             calls = [ToolCall("s1", "search_sources", json.dumps({"query": "monsoon pepper trade"}))]
         elif results == 1:
@@ -103,9 +146,7 @@ class ScriptedModel:
         else:
             calls = [ToolCall("f1", "finish", json.dumps({"summary": "Proposed two studies for review.",
                                                           "queries_tried": ["monsoon pepper trade"], "gaps": []}))]
-        items = tuple({"type": "function_call", "call_id": c.call_id, "name": c.name, "arguments": c.arguments}
-                      for c in calls)
-        return ToolTurn(tuple(calls), None, items, "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
+        return calls
 
     def stream_text(self, *, input_items, **kwargs):
         prompt = input_items[0]["content"]
@@ -197,6 +238,13 @@ def build_app():
     @app.get("/auth/v1/.well-known/jwks.json", include_in_schema=False)
     def published_keys() -> dict:
         return jwks
+
+    @app.get("/__e2e/sample.pdf", include_in_schema=False)
+    def sample_pdf():
+        from fastapi.responses import Response
+        from tests.fixtures.documents import PORT_TEXT, make_pdf
+
+        return Response(make_pdf(["Front matter.", PORT_TEXT]), media_type="application/pdf")
 
     @app.get("/__e2e/session", include_in_schema=False)
     def mint_session(email: str = Query(...)) -> dict:

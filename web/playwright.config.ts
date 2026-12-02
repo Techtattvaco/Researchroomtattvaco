@@ -41,6 +41,7 @@ export default defineConfig({
         NEXT_PUBLIC_SUPABASE_URL: E2E_API,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "e2e-publishable-key",
         API_URL: E2E_API,
+        NEXT_PUBLIC_API_URL: E2E_API,
         NEXT_PUBLIC_CLASSIC_APP_URL: "",
       },
     },
