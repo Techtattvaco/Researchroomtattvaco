@@ -1,19 +1,19 @@
 """AI-native Phase 3: agent proposals for evidence, claims and contradictions.
 
 Revision ID: 0012
-Revises: 0010
+Revises: 0011
 Create Date: 2026-12-02
 
 Widens the allowed values of ``agent_proposals.kind``. No data changes.
 
-Merge note: Phase 2 adds revision 0011 (copilot). When both are on main, this
-revision's ``down_revision`` must be "0011".
+Additive: old code only writes 'source', so the database can be upgraded before the
+code is deployed.
 """
 
 from alembic import op
 
 revision = "0012"
-down_revision = "0010"
+down_revision = "0011"
 branch_labels = None
 depends_on = None
 
