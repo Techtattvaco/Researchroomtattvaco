@@ -38,5 +38,9 @@
   "scout_agent": {
     "version": 1,
     "sha256": "01e2468d66579aa98b78bba4a00dce91bdb28c1fa0f99dfdbbdbecffb7d30188"
+  },
+  "writer_agent": {
+    "version": 1,
+    "sha256": "1a00e3888b24ed5cbdbcd0a6b91d403e3081f8b5c8703f42ce3dee845b3ca94a"
   }
 }

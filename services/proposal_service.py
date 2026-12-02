@@ -9,7 +9,9 @@ would take by hand, through the same permission-checked service, and records who
 - claim    → ``evidence_service.create_claim`` + ``link_evidence``: created AI-extracted and
   *pending review*, never verified (Analyst, Phase 3)
 - contradiction → recorded as a known conflict between two pieces of evidence for the
-  editor to resolve; nothing else changes (Analyst, Phase 3) Rejecting keeps
+  editor to resolve; nothing else changes (Analyst, Phase 3)
+- dossier_section → an editor (``editorial.decide``) accepts narrative for the dossier. Every
+  sentence must cite claims that are *supported* now; re-checked on approval (Writer, Phase 5) Rejecting keeps
 the proposal and the reason, so the agent's work stays auditable.
 """
 
@@ -23,7 +25,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from core.access import current_actor, requires
+from core.access import PermissionDeniedError, current_actor, requires
 from core.database import session_scope
 from core.enums import (AgentProposalKind, AgentProposalStatus, ClaimOrigin, ClaimStatus, ClaimType,
                         EvidenceRelationship)
@@ -243,6 +245,76 @@ def propose_contradiction(run_id: int, research_session_id: int, evidence_a: int
         return _view(p)
 
 
+MAX_SECTION_SENTENCES = 12
+SENTENCE_CHARS = (10, 500)
+
+
+def supported_claims(research_session_id: int) -> dict[int, str]:
+    """{claim id: text} for the session's claims verified as supported."""
+    return {c.id: c.claim_text for c in evidence_service.session_claims(research_session_id, ["supported"])}
+
+
+def _clean_sentences(research_session_id: int, sentences: list[dict]) -> list[dict]:
+    if not 1 <= len(sentences) <= MAX_SECTION_SENTENCES:
+        raise RuleViolation(f"A section has 1 to {MAX_SECTION_SENTENCES} sentences.")
+    supported = supported_claims(research_session_id)
+    clean = []
+    for i, sentence in enumerate(sentences, start=1):
+        text = " ".join(str(sentence.get("text", "")).split())
+        ids = list(dict.fromkeys(int(c) for c in sentence.get("claim_ids") or []))
+        if not SENTENCE_CHARS[0] <= len(text) <= SENTENCE_CHARS[1]:
+            raise RuleViolation(f"Sentence {i} must be {SENTENCE_CHARS[0]}-{SENTENCE_CHARS[1]} characters.")
+        if not ids:
+            raise RuleViolation(f"Sentence {i} cites no claim. Every sentence must cite at least one verified claim.")
+        unverified = [c for c in ids if c not in supported]
+        if unverified:
+            raise RuleViolation(f"Sentence {i} cites claim(s) {unverified}, which are not verified as supported "
+                                "in this research. Cite only verified claims.")
+        clean.append({"text": text, "claim_ids": ids})
+    return clean
+
+
+@requires("research.write")
+def propose_dossier_section(run_id: int, research_session_id: int, heading: str, sentences: list[dict],
+                            rationale: str) -> ProposalView:
+    """Called by the Writer: a short narrative section, every sentence citing supported claims."""
+    heading, rationale = " ".join((heading or "").split()), (rationale or "").strip()
+    if not 3 <= len(heading) <= 120:
+        raise RuleViolation("A section heading is 3-120 characters.")
+    if not rationale:
+        raise RuleViolation("A proposal needs a reason.")
+    clean = _clean_sentences(research_session_id, sentences)
+    with session_scope() as s:
+        if s.get(AgentRun, run_id) is None:
+            raise NotFoundError(f"Agent run {run_id} not found")
+        for existing in s.scalars(select(AgentProposal).where(
+                AgentProposal.research_session_id == research_session_id,
+                AgentProposal.kind == AgentProposalKind.DOSSIER_SECTION.value,
+                AgentProposal.status == AgentProposalStatus.UNREVIEWED.value)):
+            if (existing.payload or {}).get("heading", "").lower() == heading.lower():
+                raise RuleViolation(f"A section headed {heading!r} is already waiting for review.")
+        p = AgentProposal(run_id=run_id, research_session_id=research_session_id,
+                          kind=AgentProposalKind.DOSSIER_SECTION.value, title=heading, rationale=rationale[:4000],
+                          payload={"heading": heading, "sentences": clean})
+        s.add(p)
+        s.flush()
+        audit.record(s, "agent.proposal_created", "agent_proposal", p.id,
+                     {"run_id": run_id, "kind": p.kind,
+                      "claim_ids": sorted({c for x in clean for c in x["claim_ids"]})})
+        return _view(p)
+
+
+def approved_dossier_sections(research_session_id: int) -> list[ProposalView]:
+    """Narrative sections an editor accepted for the dossier, oldest first."""
+    with session_scope() as s:
+        rows = s.scalars(select(AgentProposal).where(
+            AgentProposal.research_session_id == research_session_id,
+            AgentProposal.kind == AgentProposalKind.DOSSIER_SECTION.value,
+            AgentProposal.status == AgentProposalStatus.APPROVED.value).order_by(AgentProposal.reviewed_at,
+                                                                                 AgentProposal.id))
+        return [_view(p) for p in rows]
+
+
 def list_proposals(research_session_id: int | None = None, status: AgentProposalStatus | None = None,
                    run_id: int | None = None, limit: int = 200) -> list[ProposalView]:
     if current_actor() is None:
@@ -291,6 +363,12 @@ def approve(proposal_id: int, note: str | None = None) -> ProposalView:
         ref, details = f"evidence:{evidence_id}", {"evidence_id": evidence_id}
     elif kind == AgentProposalKind.CLAIM.value:
         ref, details = _apply_claim(session_id, payload, agent, run_id)
+    elif kind == AgentProposalKind.DOSSIER_SECTION.value:
+        actor = current_actor()
+        if not actor.can("editorial.decide"):
+            raise PermissionDeniedError("editorial.decide", actor.role)  # accepting dossier text is editorial
+        _clean_sentences(session_id, payload.get("sentences", []))  # every claim must still be supported
+        ref, details = f"dossier_section:{proposal_id}", {"heading": payload.get("heading")}
     elif kind == AgentProposalKind.CONTRADICTION.value:
         # Acknowledged as a known conflict; the evidence and any claims are left as they are.
         ref, details = "contradiction:acknowledged", {"evidence_ids": payload.get("evidence_ids", [])}

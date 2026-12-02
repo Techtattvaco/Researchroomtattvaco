@@ -76,6 +76,7 @@ GUARDED = {
                               "set_active": "users.manage", "audit_entries": "audit.view"},
     "services.proposal_service": {"propose_source": "research.write", "propose_evidence": "research.write",
                                   "propose_claim": "research.write", "propose_contradiction": "research.write",
+                                  "propose_dossier_section": "research.write",
                                   "approve": "research.write",
                                   "reject": "research.write"},
     "agents.runtime": {"create_run": "research.write", "execute_run": "research.write",
@@ -83,6 +84,7 @@ GUARDED = {
                        "record_note": "research.write"},
     "agents.reader": {"start_reader": "research.write"},
     "agents.analyst": {"start_analyst": "research.write"},
+    "agents.writer": {"start_writer": "research.write"},
     "agents.scout": {"run_scout": "research.write", "start_scout": "research.write",
                      "start_research": "research.write"},
 }

@@ -1,8 +1,10 @@
 """Research dossier v1 — compiled deterministically from recorded data (spec §09).
 
-No AI writes dossier text. Sections are assembled from the session, the accepted
-plan (labelled as AI-drafted, researcher-accepted), claims, evidence, citations
-and the citation audit. Unverified material is never presented as fact.
+Sections are assembled from the session, the accepted plan (labelled as AI-drafted,
+researcher-accepted), claims, evidence, citations and the citation audit. Unverified
+material is never presented as fact. The only AI-written prose is the labelled
+"Narrative" section: Writer-agent text an editor accepted, every sentence citing claims
+that were supported when accepted, and flagged if a claim later loses that status.
 Each save creates a new immutable version (spec §09.6).
 """
 
@@ -19,7 +21,7 @@ from core.enums import DossierStatus, PlanReviewStatus
 from core.models import Dossier, ResearchPlan, ResearchSession
 from core.access import requires
 from repositories import audit_repository as audit
-from services import evidence_service, idea_service, research_service, source_service
+from services import evidence_service, idea_service, proposal_service, research_service, source_service
 from services.citation_audit_service import CRITICAL, WARNING, audit_session
 from services.citation_service import locator_text
 
@@ -95,8 +97,9 @@ def build_markdown(session_id: int, *, version: int | None = None,
     status_line = "Draft" + (f" · version {version}" if version else " · unsaved preview")
     L += [f"> {status_line} · compiled {generated_at:%d %B %Y %H:%M} UTC by Research Room "
           f"({DOSSIER_FORMAT}).",
-          "> Compiled automatically from recorded claims, evidence and citations. No AI wrote this text;"
-          " AI-assisted elements are labelled where they appear.", ""]
+          "> Compiled automatically from recorded claims, evidence and citations. No AI wrote this text,"
+          " except sections explicitly labelled as AI-drafted; AI-assisted elements are labelled where they"
+          " appear.", ""]
     if not report.passed:
         L += ["> **Citation audit: critical issues outstanding.** This dossier is not ready to rely on. "
               "See *Evidence audit* below.", ""]
@@ -140,6 +143,24 @@ def build_markdown(session_id: int, *, version: int | None = None,
         L.append("")
     else:
         L += ["_No claims have been verified as supported yet._", ""]
+
+    sections = proposal_service.approved_dossier_sections(session_id)
+    if sections:
+        status_of = {c.id: c.verification_status for c in claims}
+        L += ["## Narrative", "",
+              "> **AI-drafted narrative, accepted by an editor.** Written by the Writer agent from the verified "
+              "claims above; every sentence names the claims it rests on. It adds no facts of its own.", ""]
+        for sec in sections:
+            L += [f"### {_md(sec.payload.get('heading'))}", ""]
+            parts = []
+            for sentence in sec.payload.get("sentences", []):
+                ids = sentence.get("claim_ids", [])
+                lapsed = [c for c in ids if status_of.get(c) != "supported"]
+                text = f"{_md(sentence.get('text'))} _(claims {', '.join(map(str, ids))})_"
+                if lapsed:  # a claim lost its verified status after the section was accepted
+                    text += f" **[check: claim {', '.join(map(str, lapsed))} is no longer verified]**"
+                parts.append(text)
+            L += [" ".join(parts), ""]
 
     L += ["## Contradictions and disputed accounts", ""]
     if disputed:
