@@ -47,8 +47,8 @@ export async function reviewPlan(planId: number, decision: "accepted" | "rejecte
   return null;
 }
 
-export async function startScout(sessionId: number): Promise<{ runId?: number; error?: string }> {
-  const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/scout`, { wait: false });
+export async function startResearch(sessionId: number): Promise<{ runId?: number; error?: string }> {
+  const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/research`);
   if (!res.ok) return { error: res.error.message };
   return { runId: res.data.run.id };
 }

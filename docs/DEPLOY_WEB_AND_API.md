@@ -22,7 +22,16 @@ the same database; nothing here changes it.
    - `GROQ_API_KEY`
 4. **Apply**. When the deploy finishes, open `https://<service>.onrender.com/api/v1/health`.
    Expect `{"status":"ok","database":"ok",...}`. `needs_migration` means the database is
-   behind the code: run `alembic upgrade head` once, deliberately (it is not automatic).
+   behind the code. Upgrade it once, deliberately (it is not automatic), from your own computer
+   in the project folder. These commands use `DATABASE_URL` from your local `.env`, which is the
+   same Supabase database:
+
+   ```bash
+   .venv/bin/alembic current             # version the database is at
+   .venv/bin/alembic heads               # version the code expects
+   .venv/bin/alembic upgrade head --sql  # optional: preview the SQL, changes nothing
+   .venv/bin/alembic upgrade head        # apply
+   ```
 
 Free plan: the service sleeps after 15 minutes without requests, and the next request
 waits ~30-60 s while it wakes. An agent run in progress keeps it awake. A restart or a

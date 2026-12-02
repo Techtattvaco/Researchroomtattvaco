@@ -83,10 +83,10 @@ async function Studio({ params }: { params: Params }) {
           />
         }
       >
-        {plan ? <PlanBody plan={plan} /> : <Empty>No plan yet. Generate one to guide the Scout&apos;s searches.</Empty>}
+        {plan ? <PlanBody plan={plan} /> : <Empty>No plan yet. Generate one here, or click Run research below to draft one and search in one go.</Empty>}
       </Section>
 
-      <Section title="Scout">
+      <Section title="Run research">
         <ScoutPanel
           sessionId={sid}
           canRun={can("research.write")}

@@ -393,3 +393,25 @@ def test_api_docs_only_outside_production(monkeypatch, migrated_db):
     assert client.get("/api/v1/openapi.json").status_code == 404
     assert client.get("/api/v1/docs").status_code == 404
     assert client.get("/api/v1/health").status_code == 200
+
+
+def test_run_research_over_http(oidc, fake_ai, fast_events):
+    from services import llm_service
+    from tests.integration.test_agents import PLAN
+
+    h = bearer(token("res@example.test"))
+    sid = oidc.post("/api/v1/research/sessions", json=NEW_SESSION, headers=h).json()["id"]
+    fake_ai([[call("search_sources", {"query": "monsoon"})], [FINISH]])
+    llm_service.build_default_client().plan = PLAN
+
+    r = oidc.post(f"/api/v1/research/sessions/{sid}/agents/research", headers=h)
+    assert r.status_code == 200, r.text
+    run_id = r.json()["run"]["id"]
+    events = _events(oidc.get(f"/api/v1/agent-runs/{run_id}/events", headers=h).text)
+    assert events[-1] == ("done", {"status": "completed"})
+    notes = [d["data"].get("event") for e, d in events if e == "step" and d["kind"] == "note"]
+    assert notes[:2] == ["plan_started", "plan_ready"]
+    detail = oidc.get(f"/api/v1/research/sessions/{sid}", headers=h).json()
+    assert detail["plan"]["review_status"] == "unreviewed"
+    viewer = oidc.post(f"/api/v1/research/sessions/{sid}/agents/research", headers=bearer(token("viewer@example.test")))
+    assert viewer.status_code == 403

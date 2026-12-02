@@ -1,0 +1,175 @@
+"""Test-only backend for the web app's browser tests (Playwright). Never deploy this.
+
+One process plays two parts, so the real web app and the real API code run unchanged:
+
+- **A stand-in Supabase Auth**: publishes a throwaway ES256 public key at
+  ``/auth/v1/.well-known/jwks.json`` and mints sessions at ``/__e2e/session``. The web app
+  (``@supabase/ssr``) and the API both verify tokens against that key, exactly as they verify
+  real Supabase tokens. Nothing in the app's sign-in code is bypassed.
+- **The Research Room API** (``api.main.create_app``) on a fresh SQLite database, with a
+  scripted fake model and a fake catalogue, so runs are fast, free and repeatable.
+
+Run: ``python -m tests.e2e.server`` (port 8765). Playwright starts it automatically.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+PORT = int(os.environ.get("E2E_API_PORT", "8765"))
+BASE = f"http://localhost:{PORT}"
+_tmp = Path(tempfile.mkdtemp(prefix="rr-e2e-"))
+
+# Configure before importing anything that reads settings. Explicit values beat .env, so the
+# real database, Groq key and Supabase project in .env are never used.
+os.environ.update({
+    "APP_ENV": "development",
+    "AUTH_MODE": "oidc",
+    "SUPABASE_URL": BASE,
+    "SUPABASE_JWT_SECRET": "",
+    "SUPABASE_AUTH_PROVIDERS": "google",
+    "DATABASE_URL": f"sqlite:///{_tmp / 'e2e.db'}",
+    "STORAGE_DIR": str(_tmp / "storage"),
+    "AI_PROVIDER": "groq",
+    "GROQ_API_KEY": "e2e-not-a-real-key",
+    "GROQ_MODEL": "fake-model",
+    "AI_DAILY_TOKEN_LIMIT": "",
+    "API_CORS_ORIGINS": "",
+    "BOOTSTRAP_ADMIN_EMAIL": "",
+    "LOG_FORMAT": "text",
+})
+
+import jwt  # noqa: E402
+import uvicorn  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from fastapi import Query  # noqa: E402
+
+from config import get_settings  # noqa: E402
+from integrations.llm import LLMResult, LLMUsage, ToolCall, ToolTurn  # noqa: E402
+
+PEOPLE = {  # email → role; anyone else signs in but is refused by the API
+    "owner@e2e.test": "owner",
+    "researcher@e2e.test": "researcher",
+    "viewer@e2e.test": "viewer",
+}
+TURN_DELAY = 0.4  # seconds per model turn, so live progress is visible
+
+PLAN = {
+    "main_question": "How did monsoon timing shape Malabar pepper trade?",
+    "objectives": ["Identify sailing windows"],
+    "supporting_questions": ["Which months did ships depart?"],
+    "search_themes": ["monsoon pepper trade"],
+    "source_priorities": [{"source_category": "port customs records", "rationale": "Timing data"}],
+    "known_uncertainties": ["Colonial records may be biased"],
+    "sensitivity_notes": [],
+    "suggested_workflow": ["Search secondary literature"],
+}
+
+
+class ScriptedModel:
+    """Plans with PLAN; as an agent: search, propose two results, finish. Stateless per run."""
+
+    provider = "fake"
+
+    def generate_structured(self, *, schema, **kwargs):
+        time.sleep(TURN_DELAY)
+        return LLMResult(schema.model_validate(PLAN), "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
+
+    def generate_with_tools(self, *, input_items, **kwargs) -> ToolTurn:
+        time.sleep(TURN_DELAY)
+        results = sum(1 for i in input_items if i.get("type") == "function_call_output")
+        if results == 0:
+            calls = [ToolCall("s1", "search_sources", json.dumps({"query": "monsoon pepper trade"}))]
+        elif results == 1:
+            calls = [ToolCall("p1", "propose_source", json.dumps({"source_id": "W1", "reason": "Core study of the trade."})),
+                     ToolCall("p2", "propose_source", json.dumps({"source_id": "W2", "reason": "Context on monsoons."}))]
+        else:
+            calls = [ToolCall("f1", "finish", json.dumps({"summary": "Proposed two studies for review.",
+                                                          "queries_tried": ["monsoon pepper trade"], "gaps": []}))]
+        items = tuple({"type": "function_call", "call_id": c.call_id, "name": c.name, "arguments": c.arguments}
+                      for c in calls)
+        return ToolTurn(tuple(calls), None, items, "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
+
+
+def _catalogue():
+    from integrations.sources.base import SearchResponse, SourceCandidate
+
+    works = (
+        SourceCandidate(provider="openalex", external_id="W1", title="Pepper and the Monsoon: Malabar Trade",
+                        publication_year=1998, authors=("A. Historian",), cited_by_count=40),
+        SourceCandidate(provider="openalex", external_id="W2", title="Winds of Commerce in the Indian Ocean",
+                        publication_year=2004, authors=("B. Scholar",), cited_by_count=25),
+    )
+
+    class Catalogue:
+        key, name, capabilities = "openalex", "Fake catalogue", frozenset({"search"})
+
+        def search(self, query, limit=10):
+            return SearchResponse(query=query, results=works[:limit], total_count=len(works))
+
+    return Catalogue()
+
+
+def build_app():
+    settings = get_settings()
+    assert settings.database_url.startswith("sqlite:///") and "rr-e2e-" in settings.database_url, \
+        "refusing to run browser tests against a real database"
+    cfg = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", settings.database_url)
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "head")
+
+    from core.database import session_scope
+    from core.models import User
+    from services import llm_service, source_service
+
+    with session_scope() as s:
+        for email, role in PEOPLE.items():
+            s.add(User(email=email, display_name=email.split("@")[0].title(), role=role))
+    model, catalogue = ScriptedModel(), _catalogue()
+    llm_service.build_default_client = lambda settings=None: model
+    source_service.get_provider = lambda key="openalex": catalogue
+
+    from api.main import create_app
+
+    app = create_app()
+    key = ec.generate_private_key(ec.SECP256R1())
+    kid = "e2e-" + uuid.uuid4().hex[:8]
+    public = json.loads(jwt.algorithms.ECAlgorithm.to_jwk(key.public_key()))
+    jwks = {"keys": [{**public, "kid": kid, "alg": "ES256", "use": "sig"}]}
+
+    @app.get("/auth/v1/.well-known/jwks.json", include_in_schema=False)
+    def published_keys() -> dict:
+        return jwks
+
+    @app.get("/__e2e/session", include_in_schema=False)
+    def mint_session(email: str = Query(...)) -> dict:
+        """A Supabase-shaped session and the cookie @supabase/ssr stores it in."""
+        now = int(time.time())
+        user = {"id": str(uuid.uuid5(uuid.NAMESPACE_DNS, email)), "aud": "authenticated", "role": "authenticated",
+                "email": email, "app_metadata": {"provider": "google", "providers": ["google"]},
+                "user_metadata": {"full_name": email.split("@")[0].title()}, "created_at": "2026-01-01T00:00:00Z"}
+        claims = {"sub": user["id"], "aud": "authenticated", "iss": f"{BASE}/auth/v1", "iat": now, "exp": now + 3600,
+                  "email": email, "role": "authenticated", "app_metadata": user["app_metadata"],
+                  "user_metadata": user["user_metadata"], "session_id": str(uuid.uuid4())}
+        token = jwt.encode(claims, key, algorithm="ES256", headers={"kid": kid})
+        session = {"access_token": token, "refresh_token": "e2e-refresh", "token_type": "bearer", "expires_in": 3600,
+                   "expires_at": now + 3600, "user": user}
+        value = "base64-" + base64.urlsafe_b64encode(json.dumps(session).encode()).decode().rstrip("=")
+        return {"cookie": {"name": "sb-localhost-auth-token", "value": value}, "access_token": token}
+
+    return app
+
+
+if __name__ == "__main__":
+    print(f"E2E backend on {BASE} (database {_tmp})", file=sys.stderr)
+    uvicorn.run(build_app(), host="127.0.0.1", port=PORT, log_level="warning")

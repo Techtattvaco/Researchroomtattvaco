@@ -50,6 +50,16 @@ class FakeToolClient:
         self.tokens = tokens
         self.requests: list[dict] = []
 
+    plan: dict | Exception | None = None  # what generate_structured returns (research plans)
+
+    def generate_structured(self, *, schema, **kwargs):
+        from integrations.llm import LLMResult
+
+        if isinstance(self.plan, Exception):
+            raise self.plan
+        assert self.plan is not None, "this test did not expect a structured call"
+        return LLMResult(schema.model_validate(self.plan), "fake-model", "r", LLMUsage(900, 100, 1000), 5)
+
     def generate_with_tools(self, **kwargs) -> ToolTurn:
         self.requests.append({**kwargs, "input_items": list(kwargs["input_items"])})  # snapshot
         turn = self.turns.pop(0)
@@ -467,3 +477,89 @@ def test_background_run_that_cannot_start_is_marked_failed(migrated_db, monkeypa
     runtime.execute_in_background(SCOUT, run_id, variables={}).join(timeout=5)
     view = runtime.get_run(run_id)
     assert view.status == "failed" and view.error == "The agent could not start."
+
+
+# --- One-click "Run research": plan, then Scout, on one timeline (Phase 1) -------------------------
+
+PLAN = {
+    "main_question": "How did monsoon timing shape trade?",
+    "objectives": ["Identify sailing windows"],
+    "supporting_questions": ["Which months did ships depart?"],
+    "search_themes": ["monsoon trade Malabar"],
+    "source_priorities": [{"source_category": "port customs records", "rationale": "Timing data"}],
+    "known_uncertainties": ["Colonial records may be biased"],
+    "sensitivity_notes": [],
+    "suggested_workflow": ["Search secondary literature"],
+}
+
+
+def research(ai, session_id, turns, plan=PLAN):
+    from agents.scout import start_research
+
+    service, client = llm(ai, turns)
+    client.plan = plan
+    run_id = start_research(session_id, llm=service)
+    for thread in [t for t in __import__("threading").enumerate() if t.name == f"agent-run-{run_id}"]:
+        thread.join(timeout=10)
+    return get_run(run_id), client
+
+
+def test_run_research_drafts_a_plan_then_scouts_on_one_timeline(ai, catalogue, session_id):
+    view, client = research(ai, session_id, [
+        [call("search_sources", {"query": "monsoon trade Malabar"})],
+        [call("propose_source", {"source_id": "W1", "reason": "Core study."})],
+        [FINISH],
+    ])
+    assert view.status == "completed"
+    events = [s.data.get("event") for s in view.steps if s.kind == "note"]
+    assert events[:2] == ["plan_started", "plan_ready"]
+    assert [s.seq for s in view.steps] == list(range(1, len(view.steps) + 1)), "notes first, then the agent"
+    plan = research_service.latest_plan(session_id)
+    assert plan.version == 1 and plan.review_status == "unreviewed", "the drafted plan still needs review"
+    assert "monsoon trade Malabar" in client.requests[0]["input_items"][0]["content"], "Scout sees the plan's themes"
+    assert len(proposal_service.list_proposals(run_id=view.id)) == 1
+
+
+def test_run_research_reuses_a_usable_plan(ai, catalogue, session_id):
+    research(ai, session_id, [[FINISH]])  # drafts version 1
+    view, _ = research(ai, session_id, [[FINISH]], plan=RuntimeError("must not draft again"))
+    assert view.status == "completed"
+    assert view.steps[0].data["event"] == "plan_reused"
+    assert research_service.latest_plan(session_id).version == 1
+
+
+def test_run_research_searches_from_the_question_when_planning_fails(ai, catalogue, session_id):
+    view, _ = research(ai, session_id, [[FINISH]], plan=AIRateLimitError("slow down"))
+    assert view.status == "completed"
+    assert [s.data.get("event") for s in view.steps[:2]] == ["plan_started", "plan_failed"]
+    assert research_service.latest_plan(session_id) is None
+
+
+def test_stop_while_preparing_stops_before_the_agent_starts(ai, catalogue, session_id):
+    from agents.scout import start_research
+
+    service, client = llm(ai, [[FINISH]])
+    holder = {}
+
+    def plan_then_stop(*, schema, **kwargs):
+        runtime.request_stop(holder["run_id"])
+        raise AIRateLimitError("slow")
+
+    client.generate_structured = plan_then_stop
+    original = runtime.create_run
+
+    def remember(*a, **kw):
+        holder["run_id"] = original(*a, **kw)
+        return holder["run_id"]
+
+    import agents.scout as scout_module
+    scout_module.create_run = remember
+    try:
+        run_id = start_research(session_id, llm=service)
+    finally:
+        scout_module.create_run = original
+    for thread in [t for t in __import__("threading").enumerate() if t.name == f"agent-run-{run_id}"]:
+        thread.join(timeout=10)
+    view = get_run(run_id)
+    assert view.status == "stopped" and view.steps_used == 0
+    assert client.requests == [], "no model turns after a stop"

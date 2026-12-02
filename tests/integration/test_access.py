@@ -77,8 +77,10 @@ GUARDED = {
     "services.proposal_service": {"propose_source": "research.write", "approve": "research.write",
                                   "reject": "research.write"},
     "agents.runtime": {"create_run": "research.write", "execute_run": "research.write",
-                       "request_stop": "research.write", "execute_in_background": "research.write"},
-    "agents.scout": {"run_scout": "research.write", "start_scout": "research.write"},
+                       "request_stop": "research.write", "execute_in_background": "research.write",
+                       "record_note": "research.write"},
+    "agents.scout": {"run_scout": "research.write", "start_scout": "research.write",
+                     "start_research": "research.write"},
 }
 
 

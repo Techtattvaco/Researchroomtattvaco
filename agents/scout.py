@@ -11,9 +11,10 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.runtime import (AgentDefinition, Limits, RunContext, RunResult, Tool, create_run, execute_in_background,
-                            execute_run)
+                            execute_run, record_note)
 from core.access import requires
 from core.enums import PlanReviewStatus
+from core.exceptions import AIError
 from prompts.scout_agent import SCOUT_AGENT
 from services import proposal_service, research_service, source_service
 from services.evidence_service import RuleViolation
@@ -104,8 +105,8 @@ SCOUT = AgentDefinition(
 def run_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
               limits: Limits | None = None, llm: LLMService | None = None) -> RunResult:
     """Start and run the Scout for a session, synchronously (Phase 0; Phase 4 moves runs to a worker)."""
-    run_id, kwargs = _prepare(research_session_id, max_proposals, limits)
-    return execute_run(SCOUT, run_id, llm=llm, **kwargs)
+    run_id = _create(research_session_id, limits)
+    return execute_run(SCOUT, run_id, llm=llm, **_inputs(research_session_id, max_proposals))
 
 
 @requires("research.write")
@@ -115,12 +116,52 @@ def start_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
 
     Problems found before the run starts (session not found, no permission) raise here.
     """
-    run_id, kwargs = _prepare(research_session_id, max_proposals, limits)
-    execute_in_background(SCOUT, run_id, llm=llm, **kwargs)
+    run_id = _create(research_session_id, limits)
+    execute_in_background(SCOUT, run_id, llm=llm, **_inputs(research_session_id, max_proposals))
     return run_id
 
 
-def _prepare(research_session_id: int, max_proposals: int, limits: Limits | None) -> tuple[int, dict]:
+@requires("research.write")
+def start_research(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
+                   limits: Limits | None = None, llm: LLMService | None = None) -> int:
+    """One click from question to source shortlist, in the background, on one run timeline.
+
+    1. Plan: use the latest plan unless there is none or it was rejected; then draft a new
+       one (stored unreviewed, like any AI plan). If drafting fails, search from the question.
+    2. Scout: search and propose sources for review, guided by the plan's search themes.
+    """
+    research_service.get_session(research_session_id)  # not found / no access: raise now
+    run_id = _create(research_session_id, limits, goal_prefix="Plan and find sources for")
+
+    def prepare() -> tuple[dict, dict]:
+        plan = research_service.latest_plan(research_session_id)
+        if plan is None or plan.review_status == PlanReviewStatus.REJECTED:
+            record_note(run_id, "Drafting a research plan…", event="plan_started")
+            try:
+                new = research_service.generate_plan(research_session_id, llm=llm)
+                record_note(run_id, f"Drafted research plan version {new.version}. It needs an editor's review.",
+                            event="plan_ready", plan_version=new.version)
+            except AIError as exc:
+                record_note(run_id, f"Couldn't draft a plan ({exc.user_message}) Searching from the question instead.",
+                            event="plan_failed")
+        else:
+            record_note(run_id, f"Using research plan version {plan.version} ({plan.review_status}).",
+                        event="plan_reused", plan_version=plan.version)
+        inputs = _inputs(research_session_id, max_proposals)
+        return inputs["variables"], inputs["scratch"]
+
+    execute_in_background(SCOUT, run_id, prepare=prepare, llm=llm)
+    return run_id
+
+
+def _create(research_session_id: int, limits: Limits | None, goal_prefix: str = "Find and propose sources for") -> int:
+    detail = research_service.get_session(research_session_id)
+    return create_run(SCOUT, goal=f"{goal_prefix}: {detail.research_question}",
+                      research_session_id=research_session_id, limits=limits)
+
+
+def _inputs(research_session_id: int, max_proposals: int) -> dict:
+    """The Scout's prompt variables and private memory, from the session's current state."""
     max_proposals = max(1, min(max_proposals, 10))
     detail = research_service.get_session(research_session_id)
     plan = research_service.latest_plan(research_session_id)
@@ -130,10 +171,7 @@ def _prepare(research_session_id: int, max_proposals: int, limits: Limits | None
         theme_text += " (plan not yet accepted by an editor)"
     registered_views = source_service.session_sources(research_session_id)
     registered = "; ".join(v.title for v in registered_views[:30]) or "(none)"
-
-    run_id = create_run(SCOUT, goal=f"Find and propose sources for: {detail.research_question}",
-                        research_session_id=research_session_id, limits=limits)
-    return run_id, dict(
+    return dict(
         variables={"title": detail.title, "question": detail.research_question, "themes": theme_text,
                    "registered": registered, "max_proposals": str(max_proposals)},
         scratch={"registered": {(v.provider, v.external_id) for v in registered_views if v.external_id},

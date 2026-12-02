@@ -1,7 +1,7 @@
 # AI-native Phase 0 — foundations and agent test run
 
-Status: complete on branch `phase-0-foundations` (2026-12-02). Not yet merged to `main` and not yet
-applied to Supabase; see "Before merging".
+Status: complete and merged to `main` (2026-12-02); Supabase upgraded to 0010. Phase 1:
+`docs/AI_NATIVE_PHASE_1.md`.
 
 Phase 0 sets up the backend the new web app (Next.js) will use, and proves that one agent can call
 real Research Room services as tools, with every step recorded and every permission enforced.

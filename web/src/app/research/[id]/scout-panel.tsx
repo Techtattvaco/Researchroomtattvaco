@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { refreshPage, startScout, stopRun } from "@/app/actions";
+import { refreshPage, startResearch, stopRun } from "@/app/actions";
 import { Badge, buttonClass, card, ErrorNote, humanize, statusTone } from "@/components/ui";
 import type { RunView, StepView } from "@/lib/api";
 
@@ -38,6 +38,7 @@ export function ScoutPanel({
     source.addEventListener("step", (e) => {
       const step = JSON.parse((e as MessageEvent).data) as StepView;
       setSteps((prev) => (prev.some((s) => s.seq === step.seq) ? prev : [...prev, step]));
+      if (step.data.event === "plan_ready") void refreshPage(); // show the new plan while the Scout runs
     });
     source.addEventListener("run", (e) => setRun(JSON.parse((e as MessageEvent).data)));
     source.addEventListener("done", (e) => {
@@ -67,7 +68,7 @@ export function ScoutPanel({
   const begin = () =>
     start(async () => {
       setError(null);
-      const res = await startScout(sessionId);
+      const res = await startResearch(sessionId);
       if (res.error) setError(res.error);
       else if (res.runId) {
         setRun(null);
@@ -90,7 +91,7 @@ export function ScoutPanel({
       <div className="flex flex-wrap items-center gap-3">
         {canRun && !live && (
           <button className={buttonClass.primary} disabled={pending} onClick={begin}>
-            {pending ? "Starting…" : "Run Scout"}
+            {pending ? "Starting…" : "Run research"}
           </button>
         )}
         {live && (
@@ -99,7 +100,8 @@ export function ScoutPanel({
           </button>
         )}
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Searches OpenAlex and proposes sources for you to review. It never adds sources by itself.
+          Drafts a research plan if there isn&apos;t a usable one, then the Scout searches OpenAlex and proposes
+          sources for you to review. Nothing is added or verified without a person.
         </p>
       </div>
       {error && <ErrorNote>{error}</ErrorNote>}
@@ -109,7 +111,7 @@ export function ScoutPanel({
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {run && <Badge tone={statusTone(run.status)}>{humanize(run.status)}</Badge>}
             <span className="text-zinc-600 dark:text-zinc-400">
-              {run ? `Run #${run.id} · step ${run.steps_used}/${run.max_steps} · ${run.tokens_used.toLocaleString()} tokens` : "Starting the Scout"}
+              {run ? `Run #${run.id} · step ${run.steps_used}/${run.max_steps} · ${run.tokens_used.toLocaleString()} tokens` : "Starting research"}
               {live && elapsed !== null && ` · ${elapsed}s`}
             </span>
             {live && <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" aria-label="live" />}

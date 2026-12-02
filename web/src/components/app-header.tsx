@@ -1,6 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { getMe, type Me } from "@/lib/api";
+import { NavLinks, type NavItem } from "./nav-links";
+
+/** The Streamlit app, for features not yet moved to the new app (Phase 5 retires it). Optional. */
+const CLASSIC_APP_URL = process.env.NEXT_PUBLIC_CLASSIC_APP_URL;
 
 export function AppHeader() {
   return (
@@ -15,12 +19,25 @@ async function HeaderWithPerson() {
   return <Header me={me.ok ? me.data : undefined} />;
 }
 
+function navItems(me?: Me): NavItem[] {
+  const items: NavItem[] = [{ href: "/", label: "Research" }];
+  if (me?.permissions.includes("research.write")) items.push({ href: "/research/new", label: "New session" });
+  if (CLASSIC_APP_URL) items.push({ href: CLASSIC_APP_URL, label: "Evidence, library & admin", external: true });
+  return items;
+}
+
 function Header({ me }: { me?: Me }) {
   return (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4 dark:border-zinc-800">
-      <Link href="/" className="text-xl font-semibold">
-        Research Room
-      </Link>
+      <div className="flex flex-wrap items-center gap-4">
+        <Link href="/" className="text-xl font-semibold">
+          Research Room
+        </Link>
+        {/* NavLinks reads the URL, which is only known at request time. */}
+        <Suspense fallback={null}>
+          <NavLinks items={navItems(me)} />
+        </Suspense>
+      </div>
       <div className="flex items-center gap-3 text-sm">
         {me && (
           <span className="text-zinc-600 dark:text-zinc-400">

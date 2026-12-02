@@ -192,11 +192,17 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
             raise ResearchRoomError(f"Agent run {run_id} not found")
         if run.created_by != actor.user_id:
             raise ResearchRoomError("An agent run must execute as the person who started it.")
+        if run.status == AgentRunStatus.STOP_REQUESTED.value:  # stopped while it was being prepared
+            run.status, run.finished_at = AgentRunStatus.STOPPED.value, _now()
+            run.error = "Stopped by a person before it started."
+            return RunResult(run_id, run.status, None, None, run.error, 0, 0)
         if run.status != AgentRunStatus.QUEUED.value:
             raise ResearchRoomError(f"Run {run_id} is {run.status}, not queued.")
         run.status, run.started_at = AgentRunStatus.RUNNING.value, _now()
         limits = Limits(run.max_steps, run.max_tokens, run.max_seconds)
         ctx = RunContext(run_id=run.id, research_session_id=run.research_session_id, scratch=dict(scratch or {}))
+        # Notes recorded while the run was prepared (e.g. drafting a plan) come first.
+        seq = s.scalar(select(func.max(AgentStep.seq)).where(AgentStep.run_id == run_id)) or 0
 
     tools = {t.name: t for t in agent.tools}
     specs = agent.tool_specs()
@@ -205,7 +211,6 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
     steps = tokens = nudges = 0
     warned = final_offered = False
     cost: float | None = None
-    seq = 0
 
     def record(kind: AgentStepKind, *, tool: str | None = None, data: dict | None = None, **extra) -> None:
         nonlocal seq
@@ -306,28 +311,52 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
         return finish(AgentRunStatus.FAILED, error="The agent hit an internal error and was stopped.")
 
 
+Prepare = Callable[[], tuple[dict[str, str], dict[str, Any]]]
+
+
 @requires("research.write")
-def execute_in_background(agent: AgentDefinition, run_id: int, *, variables: dict[str, str],
-                          llm: LLMService | None = None, scratch: dict[str, Any] | None = None) -> threading.Thread:
+def record_note(run_id: int, message: str, **data: Any) -> None:
+    """Add a note to a run's timeline (e.g. preparation before the agent loop starts)."""
+    actor = current_actor()
+    with session_scope() as s:
+        run = s.get(AgentRun, run_id)
+        if run is None or run.created_by != actor.user_id:
+            raise NotFoundError(f"Agent run {run_id} not found")
+        seq = (s.scalar(select(func.max(AgentStep.seq)).where(AgentStep.run_id == run_id)) or 0) + 1
+        s.add(AgentStep(run_id=run_id, seq=seq, kind=AgentStepKind.NOTE.value, data={"message": message, **data}))
+
+
+@requires("research.write")
+def execute_in_background(agent: AgentDefinition, run_id: int, *, variables: dict[str, str] | None = None,
+                          prepare: Prepare | None = None, llm: LLMService | None = None,
+                          scratch: dict[str, Any] | None = None) -> threading.Thread:
     """Start ``execute_run`` on a background thread, as the current person, and return at once.
+
+    ``prepare`` (optional) runs first on that thread and returns ``(variables, scratch)``: slow
+    set-up such as drafting a plan, shown on the timeline through ``record_note``.
 
     Follow progress with ``get_run`` (the timeline is written step by step). The thread is
     in-process: a server restart cuts the run off, and ``count_active_runs`` then treats it as
     stale. Phase 4 moves runs to a durable worker.
     """
+    if (variables is None) == (prepare is None):
+        raise ValueError("Pass exactly one of variables or prepare.")
     actor = current_actor()
 
     def work() -> None:
         with acting_as(actor):
             try:
-                execute_run(agent, run_id, variables=variables, llm=llm, scratch=scratch)
-            except Exception:  # execute_run handles errors inside the loop; this is the setup phase
+                inputs, memory = prepare() if prepare else (variables, scratch)
+                execute_run(agent, run_id, variables=inputs, llm=llm, scratch=memory)
+            except Exception as exc:  # execute_run handles errors inside the loop; this is set-up
                 log.exception("agent run %s could not start", run_id)
                 with session_scope() as s:
                     r = s.get(AgentRun, run_id)
-                    if r is not None and r.status in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value):
+                    if r is not None and r.status in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value,
+                                                      AgentRunStatus.STOP_REQUESTED.value):
                         r.status, r.finished_at = AgentRunStatus.FAILED.value, _now()
-                        r.error = "The agent could not start."
+                        r.error = ((isinstance(exc, ResearchRoomError) and getattr(exc, "user_message", None))
+                                   or "The agent could not start.")
 
     thread = threading.Thread(target=work, name=f"agent-run-{run_id}", daemon=True)
     thread.start()

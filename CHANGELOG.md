@@ -2,9 +2,22 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.12.0-dev] — 2026-12-02 — AI-native Phase 1: web app and Run research
+
+Details and the Phase 2 handoff: `docs/AI_NATIVE_PHASE_1.md`. Deployment: `docs/DEPLOY_WEB_AND_API.md`.
+
+### Added
+- **Next.js web app (`web/`):** Google sign-in through Supabase Auth, a navigation bar, a session list, a new-session form, and the Research Studio session page with the plan, Run research, proposal review and sources.
+- **One-click Run research:** drafts a plan if there is no usable one, then runs the Scout, on one live timeline. The drafted plan is stored unreviewed.
+- **Live progress:** server-sent events from `GET /agent-runs/{id}/events`, relayed by the web app so the sign-in token stays on the server.
+- **Background runs:** `POST …/agents/scout` accepts `wait: false`, and the new `POST …/agents/research` always runs in the background.
+- **Hosting:** a Render blueprint for the API (Singapore) and the Vercel region (Seoul, next to the database). The API docs are off in production.
+- **Browser tests (Playwright):** 5 journeys run against a stand-in Supabase Auth and a fake model. Run them with `cd web && npm run test:e2e`.
+- Python suite: 458 passed.
+
 ## [0.11.0-dev] — 2026-12-02 — AI-native Phase 0: API and agent runtime
 
-On branch `phase-0-foundations`. Details, live findings and next steps: `docs/AI_NATIVE_PHASE_0.md`.
+Merged to `main`. Details, live findings and next steps: `docs/AI_NATIVE_PHASE_0.md`.
 
 ### Added
 - **HTTP API (FastAPI)** over the existing services, with 16 endpoints under `/api/v1`. Every request runs as the signed-in person, so the existing role checks apply.

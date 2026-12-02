@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents import runtime
-from agents.scout import run_scout
+from agents.scout import run_scout, start_research
 from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from config import get_settings
@@ -117,6 +117,11 @@ class ScoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_proposals: int = Field(default=5, ge=1, le=10)
     wait: bool = Field(default=True, description="false: return at once and follow /agent-runs/{id}/events")
+
+
+class ResearchRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_proposals: int = Field(default=5, ge=1, le=10)
 
 
 class ReviewNote(BaseModel):
@@ -225,6 +230,17 @@ def _register_routes(app: FastAPI) -> None:
             result = run_scout(session_id, max_proposals=body.max_proposals)
             return {"run": runtime.get_run(result.run_id),
                     "proposals": proposal_service.list_proposals(run_id=result.run_id)}
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/agents/research", tags=["agents"])
+    def run_research(session_id: int, body: ResearchRunRequest | None = None, actor: Actor = person) -> dict:
+        """One click: draft a plan if there is no usable one, then run the Scout. Always in the
+        background; follow it with ``GET /agent-runs/{id}/events``."""
+        body = body or ResearchRunRequest()
+        with acting_as(actor):
+            if runtime.count_active_runs(actor.user_id) >= MAX_ACTIVE_RUNS_PER_PERSON:
+                raise RuleViolation("You already have an agent running. Wait for it to finish or stop it.")
+            run_id = start_research(session_id, max_proposals=body.max_proposals)
+            return {"run": runtime.get_run(run_id)}
 
     @app.get(f"{PREFIX}/agent-runs", tags=["agents"])
     def list_runs(session_id: int | None = None, actor: Actor = person) -> list[runtime.RunView]:
