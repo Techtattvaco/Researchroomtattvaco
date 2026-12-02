@@ -67,7 +67,7 @@ GUARDED = {
     "services.source_quality_service": {"add_dependency": "research.write", "remove_dependency": "research.write",
                                         "assess_quality": "research.write"},
     "services.dossier_service": {"save_dossier": "editorial.decide"},
-    "services.idea_service": {"generate_concepts": "research.write", "set_creative_status": "editorial.decide"},
+    "services.idea_service": {"generate_concepts": "research.write", "create_agent_concept": "research.write", "set_creative_status": "editorial.decide"},
     "services.llm_service": {"check_connection": "settings.manage", "usage_summary": "system.view",
                              "recent_usage": "system.view", "today_usage": "system.view"},
     "services.registry_service": {"registry_entries": "system.view"},
@@ -85,6 +85,7 @@ GUARDED = {
     "agents.reader": {"start_reader": "research.write"},
     "agents.analyst": {"start_analyst": "research.write"},
     "agents.writer": {"start_writer": "research.write"},
+    "agents.ideation": {"start_ideation": "research.write"},
     "agents.scout": {"run_scout": "research.write", "start_scout": "research.write",
                      "start_research": "research.write"},
 }
