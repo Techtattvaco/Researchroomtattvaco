@@ -1,4 +1,8 @@
 {
+  "analyst_agent": {
+    "version": 1,
+    "sha256": "a5e2734280d59fd20fc63a3c9af10c08055bfd62482083b4a8b7792d8ce9cf67"
+  },
   "claim_extraction": {
     "version": 3,
     "sha256": "d3f048017207d6c7f7c4be7196315a0c0c2644b02abe47ee49e6a9175b0fe971"
