@@ -70,3 +70,13 @@ export async function decideProposal(proposalId: number, decision: "approve" | "
 export async function refreshPage(): Promise<void> {
   refresh();
 }
+
+export async function startReader(sessionId: number): Promise<{ runId?: number; error?: string }> {
+  const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/reader`);
+  return res.ok ? { runId: res.data.run.id } : { error: res.error.message };
+}
+
+export async function startAnalyst(sessionId: number): Promise<{ runId?: number; error?: string }> {
+  const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/analyst`);
+  return res.ok ? { runId: res.data.run.id } : { error: res.error.message };
+}

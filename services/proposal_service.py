@@ -1,8 +1,15 @@
 """Agent proposals: agents suggest, people decide (AI-native Phase 0).
 
 A proposal is stored as *unreviewed*. Approving it performs the same action a person
-would take by hand, through the same permission-checked service (for a source:
-``source_service.register_candidate``), and records who approved it. Rejecting keeps
+would take by hand, through the same permission-checked service, and records who approved it:
+
+- source   → ``source_service.register_candidate`` (Scout)
+- evidence → ``document_service.evidence_from_chunk``: the quote is re-checked verbatim
+  against the passage and the locator comes from the passage (Reader, Phase 3)
+- claim    → ``evidence_service.create_claim`` + ``link_evidence``: created AI-extracted and
+  *pending review*, never verified (Analyst, Phase 3)
+- contradiction → recorded as a known conflict between two pieces of evidence for the
+  editor to resolve; nothing else changes (Analyst, Phase 3) Rejecting keeps
 the proposal and the reason, so the agent's work stays auditable.
 """
 
@@ -13,15 +20,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from core.access import current_actor, requires
 from core.database import session_scope
-from core.enums import AgentProposalKind, AgentProposalStatus
-from core.models import AgentProposal, AgentRun, ResearchSession
+from core.enums import (AgentProposalKind, AgentProposalStatus, ClaimOrigin, ClaimStatus, ClaimType,
+                        EvidenceRelationship)
+from core.models import AgentProposal, AgentRun, Claim, ResearchSession
 from integrations.sources.base import SourceCandidate
 from repositories import audit_repository as audit
-from services import source_service
+from schemas.evidence import ClaimInput, LinkInput
+from services import evidence_service, source_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
 
@@ -90,6 +100,149 @@ def propose_source(run_id: int, research_session_id: int, candidate: SourceCandi
         return _view(p)
 
 
+@requires("research.write")
+def propose_evidence(run_id: int, research_session_id: int, chunk_id: int, excerpt: str,
+                     rationale: str) -> ProposalView:
+    """Called by the Reader's tool: a verbatim quote from a passage of a session document.
+
+    Checked now (so the agent hears about problems) and again on approval: the passage must
+    belong to a document of a source registered to the session, and the quote must appear in it.
+    Idempotent per (session, passage, quote) while unreviewed.
+    """
+    from services import document_service
+
+    rationale, excerpt = (rationale or "").strip(), (excerpt or "").strip()
+    if not rationale:
+        raise RuleViolation("A proposal needs a reason.")
+    passage = document_service.session_passage(research_session_id, chunk_id)
+    document_service.check_verbatim(excerpt, passage.text)
+    locator_type, locator_value = passage.locator
+    key = document_service.normalise_quote(excerpt)
+    with session_scope() as s:
+        if s.get(AgentRun, run_id) is None:
+            raise NotFoundError(f"Agent run {run_id} not found")
+        for existing in s.scalars(select(AgentProposal).where(
+                AgentProposal.research_session_id == research_session_id,
+                AgentProposal.kind == AgentProposalKind.EVIDENCE.value,
+                AgentProposal.status == AgentProposalStatus.UNREVIEWED.value)):
+            data = existing.payload or {}
+            if data.get("chunk_id") == chunk_id and document_service.normalise_quote(data.get("excerpt", "")) == key:
+                return _view(existing)
+        p = AgentProposal(
+            run_id=run_id, research_session_id=research_session_id, kind=AgentProposalKind.EVIDENCE.value,
+            title=f"{passage.source_title[:300]}, {locator_type} {locator_value}"[:1000], rationale=rationale[:4000],
+            payload={"chunk_id": chunk_id, "excerpt": excerpt, "document_id": passage.document_id,
+                     "source_id": passage.source_id, "source_title": passage.source_title,
+                     "locator_type": locator_type, "locator_value": locator_value})
+        s.add(p)
+        s.flush()
+        audit.record(s, "agent.proposal_created", "agent_proposal", p.id,
+                     {"run_id": run_id, "kind": p.kind, "chunk_id": chunk_id})
+        return _view(p)
+
+
+def _session_evidence_map(research_session_id: int) -> dict:
+    return {e.id: e for e in evidence_service.session_evidence(research_session_id)}
+
+
+def _check_basis(evidence_map: dict, evidence_id: int, basis: str) -> None:
+    from services.ai_assist_service import basis_in_excerpt
+
+    ev = evidence_map.get(evidence_id)
+    if ev is None:
+        raise RuleViolation(f"Evidence {evidence_id} is not recorded in this research session.")
+    if not basis_in_excerpt(basis, ev.excerpt):
+        raise RuleViolation(f"The basis for evidence {evidence_id} must be words copied exactly from its excerpt.")
+
+
+@requires("research.write")
+def propose_claim(run_id: int, research_session_id: int, claim_text: str, claim_type: str,
+                  links: list[dict], rationale: str) -> ProposalView:
+    """Called by the Analyst: a claim and the recorded evidence it rests on.
+
+    Each link: {evidence_id, relationship, basis}. Every basis must be verbatim from that
+    evidence's excerpt, and at least one link must support (fully or partly) the claim.
+    """
+    claim_text, rationale = " ".join((claim_text or "").split()), (rationale or "").strip()
+    try:
+        ClaimInput(research_session_id=research_session_id, claim_text=claim_text, claim_type=claim_type)
+        links = [{**link, "relationship": EvidenceRelationship(link["relationship"]).value} for link in links]
+    except (ValidationError, ValueError, KeyError) as exc:
+        raise RuleViolation(f"Invalid claim: {exc.__class__.__name__}. Claims are 10-2000 characters; "
+                            "relationship is supports, partially_supports, contextualizes or contradicts.") from None
+    if not rationale:
+        raise RuleViolation("A proposal needs a reason.")
+    if not links:
+        raise RuleViolation("A claim needs at least one piece of evidence.")
+    evidence = _session_evidence_map(research_session_id)
+    clean, seen = [], set()
+    for link in links:
+        relationship = EvidenceRelationship(link["relationship"])  # checked above
+        if link["evidence_id"] in seen:
+            raise RuleViolation(f"Evidence {link['evidence_id']} is listed twice.")
+        seen.add(link["evidence_id"])
+        _check_basis(evidence, link["evidence_id"], link["basis"])
+        clean.append({"evidence_id": link["evidence_id"], "relationship": relationship.value,
+                      "basis": link["basis"].strip()[:500]})
+    if not any(c["relationship"] in ("supports", "partially_supports") for c in clean):
+        raise RuleViolation("At least one piece of evidence must support the claim (fully or partly).")
+    key = claim_text.lower()
+    with session_scope() as s:
+        if s.get(AgentRun, run_id) is None:
+            raise NotFoundError(f"Agent run {run_id} not found")
+        for existing in s.scalars(select(AgentProposal).where(
+                AgentProposal.research_session_id == research_session_id,
+                AgentProposal.kind == AgentProposalKind.CLAIM.value,
+                AgentProposal.status == AgentProposalStatus.UNREVIEWED.value)):
+            if (existing.payload or {}).get("claim_text", "").lower() == key:
+                return _view(existing)
+        p = AgentProposal(run_id=run_id, research_session_id=research_session_id, kind=AgentProposalKind.CLAIM.value,
+                          title=claim_text[:1000], rationale=rationale[:4000],
+                          payload={"claim_text": claim_text, "claim_type": ClaimType(claim_type).value,
+                                   "links": clean})
+        s.add(p)
+        s.flush()
+        audit.record(s, "agent.proposal_created", "agent_proposal", p.id,
+                     {"run_id": run_id, "kind": p.kind, "evidence_ids": sorted(seen)})
+        return _view(p)
+
+
+@requires("research.write")
+def propose_contradiction(run_id: int, research_session_id: int, evidence_a: int, basis_a: str,
+                          evidence_b: int, basis_b: str, explanation: str) -> ProposalView:
+    """Called by the Analyst: two recorded pieces of evidence that disagree, with verbatim bases."""
+    explanation = (explanation or "").strip()
+    if not explanation:
+        raise RuleViolation("Explain what the two pieces of evidence disagree about.")
+    if evidence_a == evidence_b:
+        raise RuleViolation("A contradiction needs two different pieces of evidence.")
+    evidence = _session_evidence_map(research_session_id)
+    _check_basis(evidence, evidence_a, basis_a)
+    _check_basis(evidence, evidence_b, basis_b)
+    pair = sorted([evidence_a, evidence_b])
+    with session_scope() as s:
+        if s.get(AgentRun, run_id) is None:
+            raise NotFoundError(f"Agent run {run_id} not found")
+        for existing in s.scalars(select(AgentProposal).where(
+                AgentProposal.research_session_id == research_session_id,
+                AgentProposal.kind == AgentProposalKind.CONTRADICTION.value,
+                AgentProposal.status.in_([AgentProposalStatus.UNREVIEWED.value, AgentProposalStatus.APPROVED.value]))):
+            if sorted((existing.payload or {}).get("evidence_ids", [])) == pair:
+                return _view(existing)
+        a, b = evidence[evidence_a], evidence[evidence_b]
+        p = AgentProposal(
+            run_id=run_id, research_session_id=research_session_id, kind=AgentProposalKind.CONTRADICTION.value,
+            title=f"{a.source_title[:150]} vs {b.source_title[:150]}"[:1000], rationale=explanation[:4000],
+            payload={"evidence_ids": [evidence_a, evidence_b],
+                     "sides": [{"evidence_id": evidence_a, "basis": basis_a.strip()[:500], "source_title": a.source_title},
+                               {"evidence_id": evidence_b, "basis": basis_b.strip()[:500], "source_title": b.source_title}]})
+        s.add(p)
+        s.flush()
+        audit.record(s, "agent.proposal_created", "agent_proposal", p.id,
+                     {"run_id": run_id, "kind": p.kind, "evidence_ids": pair})
+        return _view(p)
+
+
 def list_proposals(research_session_id: int | None = None, status: AgentProposalStatus | None = None,
                    run_id: int | None = None, limit: int = 200) -> list[ProposalView]:
     if current_actor() is None:
@@ -119,18 +272,36 @@ def approve(proposal_id: int, note: str | None = None) -> ProposalView:
     """Apply the proposal as the approving person. For a source: register it to the session."""
     with session_scope() as s:
         p = _pending(s, proposal_id)
-        kind, session_id, payload = p.kind, p.research_session_id, dict(p.payload or {})
-    if kind != AgentProposalKind.SOURCE.value or session_id is None:
+        kind, session_id, payload, run_id = p.kind, p.research_session_id, dict(p.payload or {}), p.run_id
+        agent = s.get(AgentRun, run_id).agent if s.get(AgentRun, run_id) else "agent"
+    if session_id is None:
+        raise RuleViolation("This proposal is not attached to a research session.")
+    if kind == AgentProposalKind.SOURCE.value:
+        candidate, query = _candidate_from(payload)
+        result = source_service.register_candidate(session_id, candidate, f"{query} (agent-proposed)")
+        ref, details = f"source:{result.source_id}", {"source_id": result.source_id}
+    elif kind == AgentProposalKind.EVIDENCE.value:
+        from services import document_service
+
+        with session_scope() as s:
+            rationale = s.get(AgentProposal, proposal_id).rationale
+        evidence_id = document_service.evidence_from_chunk(
+            session_id, payload["chunk_id"], payload["excerpt"],
+            notes=f"Agent-proposed ({agent}, run {run_id}): {rationale}"[:2000])
+        ref, details = f"evidence:{evidence_id}", {"evidence_id": evidence_id}
+    elif kind == AgentProposalKind.CLAIM.value:
+        ref, details = _apply_claim(session_id, payload, agent, run_id)
+    elif kind == AgentProposalKind.CONTRADICTION.value:
+        # Acknowledged as a known conflict; the evidence and any claims are left as they are.
+        ref, details = "contradiction:acknowledged", {"evidence_ids": payload.get("evidence_ids", [])}
+    else:
         raise RuleViolation(f"Proposals of kind {kind!r} cannot be applied yet.")
-    candidate, query = _candidate_from(payload)
-    result = source_service.register_candidate(session_id, candidate, f"{query} (agent-proposed)")
     with session_scope() as s:
         p = _pending(s, proposal_id)
         p.status = AgentProposalStatus.APPROVED.value
         p.reviewed_by, p.reviewed_at = current_actor().user_id, datetime.now(timezone.utc)
-        p.review_note, p.result_ref = (note or None), f"source:{result.source_id}"
-        audit.record(s, "agent.proposal_approved", "agent_proposal", p.id,
-                     {"run_id": p.run_id, "source_id": result.source_id})
+        p.review_note, p.result_ref = (note or None), ref
+        audit.record(s, "agent.proposal_approved", "agent_proposal", p.id, {"run_id": p.run_id, **details})
         return _view(p)
 
 
@@ -143,3 +314,22 @@ def reject(proposal_id: int, note: str | None = None) -> ProposalView:
         p.review_note = (note or "").strip()[:2000] or None
         audit.record(s, "agent.proposal_rejected", "agent_proposal", p.id, {"run_id": p.run_id})
         return _view(p)
+
+
+def _apply_claim(session_id: int, payload: dict, agent: str, run_id: int) -> tuple[str, dict]:
+    """Create the claim (AI-extracted, pending review) and link its evidence, re-checking bases."""
+    evidence = _session_evidence_map(session_id)
+    for link in payload["links"]:
+        _check_basis(evidence, link["evidence_id"], link["basis"])
+    claim_id = evidence_service.create_claim(
+        ClaimInput(research_session_id=session_id, claim_text=payload["claim_text"],
+                   claim_type=ClaimType(payload["claim_type"])),
+        origin=ClaimOrigin.AI_EXTRACTED)
+    for link in payload["links"]:
+        evidence_service.link_evidence(LinkInput(
+            claim_id=claim_id, evidence_id=link["evidence_id"], relationship=EvidenceRelationship(link["relationship"]),
+            reviewer_notes=f"Agent-proposed ({agent}, run {run_id}). Basis in excerpt: “{link['basis']}”."[:2000]))
+    with session_scope() as s:
+        claim = s.get(Claim, claim_id)
+        claim.verification_status = ClaimStatus.PENDING_REVIEW.value
+    return f"claim:{claim_id}", {"claim_id": claim_id}

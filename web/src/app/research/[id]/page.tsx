@@ -54,15 +54,20 @@ async function Studio({ params }: { params: Params }) {
   const can = (p: string) => me.ok && me.data.permissions.includes(p);
   const runList = runs.ok ? runs.data : [];
   const active = runList.find((r) => ACTIVE.has(r.status));
-  const unreviewed = proposals.ok ? proposals.data.filter((p) => p.status === "unreviewed") : [];
-  const decided = proposals.ok ? proposals.data.filter((p) => p.status !== "unreviewed") : [];
+  // Quotes, claims and contradictions are reviewed in the Evidence Centre; sources here.
+  const sourceProposals = proposals.ok ? proposals.data.filter((p) => (p as { kind?: string }).kind === "source") : [];
+  const unreviewed = sourceProposals.filter((p) => p.status === "unreviewed");
+  const decided = sourceProposals.filter((p) => p.status !== "unreviewed");
 
   return (
     <main>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold">{session.title}</h1>
         <Badge>{humanize(session.status)}</Badge>
-        <Link href={`/research/${sid}/copilot`} className={`ml-auto ${buttonClass.secondary}`}>
+        <Link href={`/research/${sid}/evidence`} className={`ml-auto ${buttonClass.secondary}`}>
+          Evidence Centre
+        </Link>
+        <Link href={`/research/${sid}/copilot`} className={buttonClass.secondary}>
           Ask the Copilot
         </Link>
       </div>

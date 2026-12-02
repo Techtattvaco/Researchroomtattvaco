@@ -53,7 +53,12 @@ redeploy cuts off a run in progress; the web app then says the run was cut off.
    - `NEXT_PUBLIC_SUPABASE_URL`: `https://<project-ref>.supabase.co`
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: Supabase → Project Settings → API Keys
    - `API_URL`: the Render address, e.g. `https://research-room-api.onrender.com`
+   - `NEXT_PUBLIC_API_URL`: the same Render address. The browser sends document uploads straight to the
+     API, because Vercel limits request bodies to 4.5 MB.
+   - Optional: `NEXT_PUBLIC_CLASSIC_APP_URL`, the Streamlit app's address, for the navigation link.
 4. **Deploy**. The functions run in Seoul (`web/vercel.json`), next to the database.
+5. On **Render**, set `API_CORS_ORIGINS` to the Vercel address (e.g. `https://<project>.vercel.app`), so
+   browser uploads are allowed. Without it, uploads fail with a network error.
 
 ## 3. Tell Supabase about the web app's address
 

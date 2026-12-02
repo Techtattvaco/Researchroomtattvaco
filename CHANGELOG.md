@@ -7,6 +7,19 @@ All notable changes to Research Room are recorded here.
 ### Fixed
 - **No outage when a migration is applied before its code is deployed.** The Streamlit app, the API health check and `ops.check` now accept a database that is *ahead* of the running code (at a revision the code doesn't know). They report it as a warning, while a database *behind* the code still blocks. Previously any mismatch stopped the Streamlit app, so either release order caused downtime. The release order is documented in `docs/DEPLOY_WEB_AND_API.md`.
 
+## [0.14.0-dev] — 2026-12-02 — AI-native Phase 3: documents, Reader and Analyst
+
+Details, release steps and limits: `docs/AI_NATIVE_PHASE_3.md`.
+
+### Added
+- **Documents in Supabase Storage (optional):** set `FILE_STORAGE=supabase` to keep uploaded files in a private bucket, so they survive restarts and redeploys and both the Streamlit app and the API see them. Local storage stays the default. `python -m ops.copy_files_to_storage` copies existing local files across, and the pre-flight check fails if the bucket is public.
+- **Reader agent:** searches and reads the session's documents and proposes word-for-word quotes, with the passage's own page or paragraph locator. Quotes are checked in code, and only passages it found in that run can be quoted.
+- **Analyst agent:** proposes claims from recorded evidence, with a word-for-word basis checked for each excerpt, and flags contradictions between pieces of evidence. Approved claims are AI-extracted and pending review; agents never verify.
+- **Proposal kinds:** evidence, claim and contradiction, alongside source (migration 0012, additive). Approving uses the same checked service functions a person uses.
+- **API:** upload, list and download documents; passage search; evidence and claims; Reader and Analyst runs; and a cross-session review inbox (`GET /proposals`). Storage failures return 503.
+- **Web app:** an Evidence Centre per session, with uploads, the Reader and Analyst on a live timeline, proposals, evidence, claims and known contradictions. Also a review inbox page and a Review link in the navigation. Uploads go straight from the browser to the API, so the 4.5 MB request limit on Vercel doesn't apply.
+- Tests: the Python suite passes, and 9 browser journeys pass, 2 of them new.
+
 ## [0.13.0-dev] — 2026-12-02 — AI-native Phase 2: Research Copilot
 
 On branch `phase-2-copilot`. Details, live check and limits: `docs/AI_NATIVE_PHASE_2.md`.

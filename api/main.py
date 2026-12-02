@@ -27,6 +27,8 @@ from agents import runtime
 from agents.scout import run_scout, start_research
 from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
+from api.documents import router as documents_router
+from integrations.file_store import FileStoreError
 from config import get_settings
 from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as
 from core.database import get_schema_status
@@ -78,6 +80,7 @@ def create_app() -> FastAPI:
                            allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
     _register_errors(app)
     _register_routes(app)
+    app.include_router(documents_router)  # Phase 3: documents, evidence, Reader/Analyst, review inbox
     return app
 
 
@@ -93,6 +96,7 @@ ERROR_STATUS: list[tuple[type[Exception], int]] = [
     (AIRateLimitError, 429),
     (AIConfigurationError, 503),
     (ConfigurationError, 503),
+    (FileStoreError, 503),
     (AIError, 502),
     (ResearchRoomError, 400),
 ]

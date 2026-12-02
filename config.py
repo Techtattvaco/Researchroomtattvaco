@@ -21,6 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 VALID_ENVIRONMENTS = {"development", "test", "production"}
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 VALID_AUTH_MODES = {"local", "oidc"}
+VALID_FILE_STORAGE = {"local", "supabase"}
 DEFAULT_SQLITE_FILENAME = "research_room.db"
 
 
@@ -81,6 +82,11 @@ class Settings:
     # an email/password account with someone else's address and inherit their role.
     supabase_auth_providers: tuple[str, ...] = ("google",)
     api_cors_origins: tuple[str, ...] = ()
+    # Where uploaded documents are kept (Phase 3): "local" (STORAGE_DIR on this machine) or
+    # "supabase" (Supabase Storage, a private bucket; survives restarts and redeploys).
+    file_storage: str = "local"
+    supabase_secret_key: str | None = None  # server-side only; never sent to a browser
+    supabase_storage_bucket: str = "documents"
 
     @property
     def documents_dir(self) -> Path:
@@ -113,7 +119,7 @@ class Settings:
             f"Settings(app_env={self.app_env!r}, database_url=<redacted>, "
             f"storage_dir={str(self.storage_dir)!r}, log_level={self.log_level!r}, "
             f"ai_provider={self.ai_provider!r}, ai_configured={self.ai_configured}, "
-            f"ai_model={self.ai_model!r})"
+            f"ai_model={self.ai_model!r}, file_storage={self.file_storage!r})"
         )
 
 
@@ -188,6 +194,13 @@ def load_settings(env_file: Path | None = None) -> Settings:
     if app_env == "production" and auth_mode != "oidc":
         raise ConfigurationError("Production requires AUTH_MODE=oidc (real sign-in); local mode is for development.")
 
+    file_storage = (_env("FILE_STORAGE") or "local").lower()
+    if file_storage not in VALID_FILE_STORAGE:
+        raise ConfigurationError(f"FILE_STORAGE must be one of {sorted(VALID_FILE_STORAGE)}, got {file_storage!r}")
+    supabase_url = (_env("SUPABASE_URL") or "").rstrip("/") or None
+    if file_storage == "supabase" and not (supabase_url and _env("SUPABASE_SECRET_KEY")):
+        raise ConfigurationError("FILE_STORAGE=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY.")
+
     provider_key = (_env("AI_PROVIDER") or DEFAULT_AI_PROVIDER).lower()
     if provider_key not in AI_PROVIDERS:
         raise ConfigurationError(f"AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}, got {provider_key!r}")
@@ -213,10 +226,13 @@ def load_settings(env_file: Path | None = None) -> Settings:
         auth_mode=auth_mode,
         local_user_email=_env("LOCAL_USER_EMAIL") or "local-owner@research-room.local",
         bootstrap_admin_email=_env("BOOTSTRAP_ADMIN_EMAIL"),
-        supabase_url=(_env("SUPABASE_URL") or "").rstrip("/") or None,
+        supabase_url=supabase_url,
         supabase_jwt_secret=_env("SUPABASE_JWT_SECRET"),
         supabase_auth_providers=_csv("SUPABASE_AUTH_PROVIDERS", lower=True) or ("google",),
         api_cors_origins=_csv("API_CORS_ORIGINS"),
+        file_storage=file_storage,
+        supabase_secret_key=_env("SUPABASE_SECRET_KEY"),
+        supabase_storage_bucket=_env("SUPABASE_STORAGE_BUCKET") or "documents",
     )
 
 

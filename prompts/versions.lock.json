@@ -1,4 +1,8 @@
 {
+  "analyst_agent": {
+    "version": 1,
+    "sha256": "a5e2734280d59fd20fc63a3c9af10c08055bfd62482083b4a8b7792d8ce9cf67"
+  },
   "claim_extraction": {
     "version": 3,
     "sha256": "d3f048017207d6c7f7c4be7196315a0c0c2644b02abe47ee49e6a9175b0fe971"
@@ -18,6 +22,10 @@
   "health_check": {
     "version": 1,
     "sha256": "d52d0ebe9533db36b012f3adaf3c4398e7ab74009c37a406fa5161860b1f2de7"
+  },
+  "reader_agent": {
+    "version": 1,
+    "sha256": "d6b99523f38654761f35ae8b1d39a3c87982ba7be1eadcca0dc2fbaed5ef6239"
   },
   "research_plan": {
     "version": 1,

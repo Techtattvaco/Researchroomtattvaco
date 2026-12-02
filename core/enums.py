@@ -203,6 +203,9 @@ class AgentStepKind(StrEnum):
 
 class AgentProposalKind(StrEnum):
     SOURCE = "source"
+    EVIDENCE = "evidence"            # Reader: a verbatim quote from a document passage (Phase 3)
+    CLAIM = "claim"                  # Analyst: a claim supported by approved evidence
+    CONTRADICTION = "contradiction"  # Analyst: two pieces of evidence that disagree
 
 
 class AgentProposalStatus(StrEnum):  # agents propose; people decide

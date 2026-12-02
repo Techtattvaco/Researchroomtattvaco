@@ -20,6 +20,7 @@ Safety rules enforced here, not left to the prompt:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import threading
@@ -110,8 +111,25 @@ class AgentDefinition:
 
 
 def strict_schema(model: type[BaseModel]) -> dict:
-    """JSON schema for strict function calling: every property required, no extras."""
+    """JSON schema for strict function calling: every property required, no extras.
+
+    Nested models are inlined (no ``$defs``/``$ref``): not every OpenAI-compatible provider
+    resolves references in tool schemas.
+    """
     schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def inline(node: Any) -> Any:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                return inline(copy.deepcopy(defs[ref.rsplit("/", 1)[1]]))
+            return {k: inline(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [inline(v) for v in node]
+        return node
+
+    schema = inline(schema)
 
     def fix(node: Any) -> None:
         if isinstance(node, dict):
