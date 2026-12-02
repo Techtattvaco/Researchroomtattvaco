@@ -415,3 +415,11 @@ def test_run_research_over_http(oidc, fake_ai, fast_events):
     assert detail["plan"]["review_status"] == "unreviewed"
     viewer = oidc.post(f"/api/v1/research/sessions/{sid}/agents/research", headers=bearer(token("viewer@example.test")))
     assert viewer.status_code == 403
+
+
+def test_health_ok_when_database_is_ahead_of_code(oidc, migrated_db):
+    from sqlalchemy import create_engine, text
+
+    with create_engine(migrated_db).begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '9999_from_a_newer_release'"))
+    assert oidc.get("/api/v1/health").json() == {"status": "ok", "database": "ahead_of_code", "version": "0.1.0"}

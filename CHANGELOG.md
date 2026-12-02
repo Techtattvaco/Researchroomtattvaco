@@ -2,6 +2,11 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased]
+
+### Fixed
+- **No outage when a migration is applied before its code is deployed.** The Streamlit app, the API health check and `ops.check` now accept a database that is *ahead* of the running code (at a revision the code doesn't know). They report it as a warning, while a database *behind* the code still blocks. Previously any mismatch stopped the Streamlit app, so either release order caused downtime. The release order is documented in `docs/DEPLOY_WEB_AND_API.md`.
+
 ## [0.13.0-dev] — 2026-12-02 — AI-native Phase 2: Research Copilot
 
 On branch `phase-2-copilot`. Details, live check and limits: `docs/AI_NATIVE_PHASE_2.md`.

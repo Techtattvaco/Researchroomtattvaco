@@ -27,7 +27,7 @@ def require_database() -> None:
             "Check `DATABASE_URL` in your `.env` file.",
         )
         st.stop()
-    if not health.schema_up_to_date:
+    if not health.schema_compatible:  # behind or uninitialised; a newer database is fine
         error_state(
             "Database not initialised" if health.schema_current is None else "Database schema out of date",
             f"Current revision: `{health.schema_current or 'none'}` · expected: `{health.schema_head}`.",

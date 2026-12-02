@@ -33,6 +33,14 @@ the same database; nothing here changes it.
    .venv/bin/alembic upgrade head        # apply
    ```
 
+   **Releasing a change that adds a migration: upgrade the database first, then merge.** The
+   running apps (Streamlit, API) accept a database that is *ahead* of their code: health
+   reports `"database": "ahead_of_code"` and Administration shows "Newer than this app".
+   They refuse one that is *behind* it. So upgrading first means no outage, while merging
+   first blocks the Streamlit app until the upgrade runs. This relies on migrations only
+   adding things. A migration that drops or renames something must ship in a later release,
+   after the code that stopped using it is live.
+
 Free plan: the service sleeps after 15 minutes without requests, and the next request
 waits ~30-60 s while it wakes. An agent run in progress keeps it awake. A restart or a
 redeploy cuts off a run in progress; the web app then says the run was cut off.

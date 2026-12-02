@@ -40,24 +40,33 @@ class SystemHealth:
     ai_configured: bool
     ai_model: str | None
     error: str | None = None
+    schema_ahead: bool = False  # database upgraded by a newer release not deployed here yet
 
     @property
     def schema_up_to_date(self) -> bool:
         return self.schema_current is not None and self.schema_current == self.schema_head
 
     @property
+    def schema_compatible(self) -> bool:
+        """Up to date, or ahead of this code (see ``SchemaStatus.is_compatible``)."""
+        return self.schema_up_to_date or self.schema_ahead
+
+    @property
     def ready(self) -> bool:
-        return self.database_reachable and self.schema_up_to_date
+        return self.database_reachable and self.schema_compatible
 
 
 def get_system_health() -> SystemHealth:
     settings = get_settings()
-    reachable, current, head, error = False, None, None, None
+    reachable, current, head, error, ahead = False, None, None, None, False
     try:
         check_connection()
         reachable = True
         status = get_schema_status()
-        current, head = status.current_revision, status.head_revision
+        current, head, ahead = status.current_revision, status.head_revision, status.is_ahead
+        if ahead:
+            log.warning("Database is at revision %s, newer than this code's %s; deploy the latest code.",
+                        current, head)
     except DatabaseError as exc:
         log.warning("Database health check failed: %s", exc)
         error = str(exc)
@@ -73,6 +82,7 @@ def get_system_health() -> SystemHealth:
         ai_configured=settings.ai_configured,
         ai_model=settings.ai_model,
         error=error,
+        schema_ahead=ahead,
     )
 
 
