@@ -1,8 +1,9 @@
 """Document upload, extraction, passage search and evidence-from-passage (Milestone 6).
 
-- Files are validated by content (PDF/DOCX), size-limited, and stored privately
-  under ``STORAGE_DIR/documents/<sha256>.<ext>``; the uploaded filename is kept
-  for display only and never used as a path.
+- Files are validated by content (PDF/DOCX), size-limited, and stored privately under
+  the key ``documents/<sha256>.<ext>`` in the configured file store (a local folder, or a
+  private Supabase Storage bucket; see ``integrations/file_store.py``). The uploaded
+  filename is kept for display only and never used as a path.
 - The same file uploaded twice for a source is detected by content hash.
 - Extraction failures are recorded on the document (status ``failed`` + reason);
   the file is kept so the failure can be investigated.
@@ -17,7 +18,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import tempfile
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -32,6 +32,7 @@ from core.logging_config import get_logger
 from core.models import Document, DocumentChunk, Evidence, SessionSource, Source
 from core.access import requires
 from integrations.documents.extract import MIME, ExtractionError, UnsupportedFileError, detect_type, extract
+from integrations.file_store import FileNotStored, FileStoreError, get_file_store
 from repositories import audit_repository as audit
 from repositories.search_utils import match_all_terms
 from schemas.evidence import MAX_EXCERPT_CHARS, EvidenceInput
@@ -100,22 +101,6 @@ def _safe_display_name(filename: str) -> str:
     return name[:200]
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        return  # content-addressed: same hash, same bytes
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".upload-")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-
-
 @requires("research.write")
 def upload_document(research_session_id: int, source_id: int, filename: str, data: bytes) -> UploadResult:
     settings = get_settings()
@@ -145,12 +130,12 @@ def upload_document(research_session_id: int, source_id: int, filename: str, dat
             return UploadResult(existing.id, existing.extraction_status, True, existing.page_count,
                                 chunks, existing.extraction_error, False)
 
-    path = settings.documents_dir / f"{digest}.{kind}"
-    _write_atomic(path, data)
+    key = f"documents/{digest}.{kind}"  # same key in every store: portable across hosts
+    get_file_store().put(key, data, MIME[kind])
 
     with session_scope() as s:
         doc = Document(source_id=source_id, filename=_safe_display_name(filename), mime_type=MIME[kind],
-                       storage_path=f"documents/{path.name}",  # relative to STORAGE_DIR: portable across hosts
+                       storage_path=key,
                        extraction_status=ExtractionStatus.PROCESSING.value,
                        content_hash=digest, size_bytes=len(data), uploaded_in_session_id=research_session_id)
         s.add(doc)
@@ -273,13 +258,35 @@ def evidence_count_for_document(document_id: int) -> int:
         ) or 0
 
 
-def stored_file_path(storage_path: str) -> Path:
-    """Resolve a document's file under the current STORAGE_DIR.
+def storage_key(storage_path: str) -> str:
+    """The file-store key for a document. Files are content-addressed, so only the file name
+    matters; this also maps absolute paths recorded before Milestone 10."""
+    return f"documents/{Path(storage_path).name}"
 
-    Files are content-addressed, so only the file name matters. This also resolves
-    absolute paths recorded before Milestone 10 after the storage folder moves.
-    """
+
+def stored_file_path(storage_path: str) -> Path:
+    """Where a document's file would be in the local store (backups, older tools)."""
     return get_settings().documents_dir / Path(storage_path).name
+
+
+@dataclass(frozen=True)
+class StoredFile:
+    filename: str
+    mime_type: str
+    data: bytes
+
+
+def read_document_file(document_id: int) -> StoredFile:
+    """The original uploaded file, for download. Raises NotFoundError if it is gone."""
+    with session_scope() as s:
+        doc = s.get(Document, document_id)
+        if doc is None:
+            raise NotFoundError(f"Document {document_id} not found")
+        filename, mime, key = doc.filename, doc.mime_type, storage_key(doc.storage_path)
+    try:
+        return StoredFile(filename, mime, get_file_store().get(key))
+    except FileNotStored:
+        raise NotFoundError("The original file is no longer stored; its extracted text is still available.") from None
 
 
 @requires("editorial.decide")
@@ -306,11 +313,15 @@ def delete_document(document_id: int, reason: str) -> dict:
                 ev.document_chunk_id = None
         shared = s.scalar(select(func.count()).select_from(Document).where(
             Document.content_hash == doc.content_hash, Document.id != doc.id)) or 0
-        path = stored_file_path(doc.storage_path)
+        key = storage_key(doc.storage_path)
         details = {"filename": doc.filename, "source_id": doc.source_id, "sha256": doc.content_hash,
                    "evidence_kept": evidence_kept, "file_removed": not shared, "reason": reason.strip()}
         audit.record(s, "document.deleted", "document", doc.id, details)
         s.delete(doc)
-    if not shared and path.exists():
-        path.unlink()
+    if not shared:
+        try:
+            get_file_store().delete(key)
+        except FileStoreError as exc:  # the record is already gone; don't report a failed delete
+            log.warning("document %s deleted but its file could not be removed: %s", document_id, exc)
+            details = {**details, "file_removed": False}
     return details

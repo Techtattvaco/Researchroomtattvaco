@@ -55,13 +55,24 @@ def run_checks() -> list[tuple[str, str, str]]:
     if settings.app_env == "production" and settings.is_sqlite:
         add(FAIL, "database engine", "production must use PostgreSQL")
 
-    try:
-        settings.documents_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=settings.documents_dir):
-            pass
-        add(PASS, "storage", f"writable: {settings.storage_dir}")
-    except OSError as exc:
-        add(FAIL, "storage", f"{settings.storage_dir} not writable: {exc}")
+    if settings.file_storage == "supabase":
+        from integrations.file_store import FileStoreError, build_file_store
+
+        try:
+            private = build_file_store(settings).bucket_is_private()
+            add(PASS if private else FAIL, "document storage",
+                f"Supabase Storage bucket {settings.supabase_storage_bucket!r}"
+                + ("" if private else " is PUBLIC: make it private in Supabase → Storage"))
+        except FileStoreError as exc:
+            add(FAIL, "document storage", exc.user_message)
+    else:
+        try:
+            settings.documents_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=settings.documents_dir):
+                pass
+            add(PASS, "storage", f"writable: {settings.storage_dir}")
+        except OSError as exc:
+            add(FAIL, "storage", f"{settings.storage_dir} not writable: {exc}")
 
     if settings.auth_mode == "oidc":
         secrets = PROJECT_ROOT / ".streamlit" / "secrets.toml"
