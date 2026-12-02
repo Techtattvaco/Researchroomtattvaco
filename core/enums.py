@@ -211,6 +211,16 @@ class AgentProposalStatus(StrEnum):  # agents propose; people decide
     REJECTED = "rejected"
 
 
+class CopilotRole(StrEnum):  # AI-native Phase 2: who wrote a Copilot message
+    PERSON = "person"
+    COPILOT = "copilot"
+
+
+class CopilotMessageStatus(StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 class EpistemicLabel(StrEnum):  # spec §00.7 — what kind of knowledge an element is
     VERIFIED_FACT = "verified_fact"
     SUPPORTED_INTERPRETATION = "supported_interpretation"

@@ -13,6 +13,7 @@ AIError hierarchy. It never logs prompts, outputs or the API key.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TypeVar
 
@@ -27,7 +28,7 @@ from core.exceptions import (
     AIResponseError,
     AIServiceError,
 )
-from integrations.llm import LLMResult, LLMUsage, ToolCall, ToolSpec, ToolTurn
+from integrations.llm import LLMResult, LLMUsage, StreamEnd, ToolCall, ToolSpec, ToolTurn
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -170,6 +171,58 @@ class OpenAIClient:
                 total_tokens=getattr(usage, "total_tokens", None),
             ),
             latency_ms=latency_ms,
+        )
+
+    def stream_text(
+        self,
+        *,
+        model: str,
+        instructions: str,
+        input_items: list[dict],
+        max_output_tokens: int | None = None,
+    ) -> Iterator[str | StreamEnd]:
+        """A streamed plain-text Responses API answer: text deltas, then a ``StreamEnd``.
+
+        Verified live against Groq ``openai/gpt-oss-120b`` on 2026-12-02: reasoning deltas
+        arrive first (not yielded), then ``response.output_text.delta`` events, then
+        ``response.completed`` with the usage.
+        """
+        if not model:
+            raise AIConfigurationError("No model configured")
+        kwargs = {}
+        if max_output_tokens is not None:
+            kwargs["max_output_tokens"] = max_output_tokens
+        started = time.perf_counter()
+        final = None
+        with _translate_errors():
+            stream = self._client.responses.create(
+                model=model, instructions=instructions, input=input_items, stream=True, store=False, **kwargs,
+            )
+            for event in stream:
+                kind = getattr(event, "type", "")
+                if kind == "response.output_text.delta":
+                    if event.delta:
+                        yield event.delta
+                elif kind == "response.completed":
+                    final = event.response
+                elif kind == "response.incomplete":
+                    raise AIResponseError("Response was incomplete")
+                elif kind in ("response.failed", "error"):
+                    raise AIServiceError("The provider reported an error while streaming")
+        if final is None:
+            raise AIResponseError("The stream ended before the response completed")
+        if _has_refusal(final):
+            raise AIRefusalError("Model refused the request")
+        usage = final.usage
+        yield StreamEnd(
+            model=final.model or model,
+            response_id=final.id,
+            usage=LLMUsage(
+                input_tokens=getattr(usage, "input_tokens", None),
+                output_tokens=getattr(usage, "output_tokens", None),
+                total_tokens=getattr(usage, "total_tokens", None),
+            ),
+            latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
 

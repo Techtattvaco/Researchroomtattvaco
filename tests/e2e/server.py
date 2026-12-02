@@ -54,7 +54,9 @@ from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
 from fastapi import Query  # noqa: E402
 
 from config import get_settings  # noqa: E402
-from integrations.llm import LLMResult, LLMUsage, ToolCall, ToolTurn  # noqa: E402
+import re  # noqa: E402
+
+from integrations.llm import LLMResult, LLMUsage, StreamEnd, ToolCall, ToolTurn  # noqa: E402
 
 PEOPLE = {  # email → role; anyone else signs in but is refused by the API
     "owner@e2e.test": "owner",
@@ -75,8 +77,14 @@ PLAN = {
 }
 
 
+COPILOT_SESSION_TITLE = "Seeded: Malabar pepper evidence"
+UNCITED_SENTENCE = "The crews sang loudly on deck."  # the Copilot must never show this
+
+
 class ScriptedModel:
-    """Plans with PLAN; as an agent: search, propose two results, finish. Stateless per run."""
+    """Plans with PLAN; as an agent: search, propose two results, finish. Stateless per run.
+    As the Copilot: cites the first record it was given, adds one uncited sentence (which the
+    grounding check must remove) and a "not found" sentence."""
 
     provider = "fake"
 
@@ -99,6 +107,18 @@ class ScriptedModel:
                       for c in calls)
         return ToolTurn(tuple(calls), None, items, "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
 
+    def stream_text(self, *, input_items, **kwargs):
+        prompt = input_items[0]["content"]
+        first = re.search(r"\[(E\d+)\]", prompt)
+        cite = f" [{first.group(1)}]" if first else ""
+        answer = (f"Pepper ships left Calicut with the late August monsoon{cite}.\n{UNCITED_SENTENCE}\n"
+                  "Not found in this session's evidence: how long the return voyage took.")
+        time.sleep(TURN_DELAY)
+        for i in range(0, len(answer), 6):
+            time.sleep(0.02)
+            yield answer[i:i + 6]
+        yield StreamEnd("fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
+
 
 def _catalogue():
     from integrations.sources.base import SearchResponse, SourceCandidate
@@ -119,6 +139,32 @@ def _catalogue():
     return Catalogue()
 
 
+def _seed_copilot_session() -> None:
+    """A session with recorded evidence and a claim (evidence can't be recorded in the new web
+    app until Phase 3), recorded through the real services as the owner."""
+    from core.access import Actor, acting_as
+    from integrations.sources.base import SourceCandidate
+    from schemas.evidence import ClaimInput, EvidenceInput, LinkInput
+    from schemas.research import ResearchInput
+    from services import evidence_service, research_service, source_service
+
+    with acting_as(Actor(None, "owner@e2e.test", "Owner", "owner")):
+        sid = research_service.create_session(ResearchInput(
+            title=COPILOT_SESSION_TITLE, research_question="When did pepper ships sail from Calicut?"))
+        src = source_service.register_candidate(sid, SourceCandidate(
+            provider="openalex", external_id="W9", title="Calicut Port Ledgers, 1840-1860", publication_year=1990,
+            authors=("C. Archivist",), cited_by_count=5), "calicut ledgers").source_id
+        e1 = evidence_service.add_evidence(EvidenceInput(
+            source_id=src, research_session_id=sid, excerpt="Pepper ships left Calicut with the late August winds.",
+            locator_type="page", locator_value="12"))
+        evidence_service.add_evidence(EvidenceInput(
+            source_id=src, research_session_id=sid, excerpt="Lisbon pepper prices doubled after the 1850 harvest.",
+            locator_type="page", locator_value="40"))
+        claim = evidence_service.create_claim(ClaimInput(
+            research_session_id=sid, claim_text="The monsoon timetable fixed the pepper shipping season."))
+        evidence_service.link_evidence(LinkInput(claim_id=claim, evidence_id=e1, relationship="supports"))
+
+
 def build_app():
     settings = get_settings()
     assert settings.database_url.startswith("sqlite:///") and "rr-e2e-" in settings.database_url, \
@@ -135,6 +181,7 @@ def build_app():
     with session_scope() as s:
         for email, role in PEOPLE.items():
             s.add(User(email=email, display_name=email.split("@")[0].title(), role=role))
+    _seed_copilot_session()
     model, catalogue = ScriptedModel(), _catalogue()
     llm_service.build_default_client = lambda settings=None: model
     source_service.get_provider = lambda key="openalex": catalogue

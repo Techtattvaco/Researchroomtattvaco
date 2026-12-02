@@ -6,6 +6,7 @@ provider can be swapped or stubbed in tests.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar
 
@@ -63,6 +64,16 @@ class ToolTurn:
     latency_ms: int
 
 
+@dataclass(frozen=True)
+class StreamEnd:
+    """The last item of a text stream: what the call used, once the provider reports it."""
+
+    model: str
+    response_id: str | None
+    usage: LLMUsage
+    latency_ms: int
+
+
 def tool_result_item(call_id: str, output: str) -> dict:
     """The conversation item that returns a tool's result to the model."""
     return {"type": "function_call_output", "call_id": call_id, "output": output}
@@ -85,6 +96,20 @@ class LLMClient(Protocol):
         max_output_tokens: int | None = None,
     ) -> ToolTurn:
         """One turn of a tool-calling conversation. Raises an ``AIError`` subclass on failure."""
+        ...
+
+    def stream_text(
+        self,
+        *,
+        model: str,
+        instructions: str,
+        input_items: list[dict],
+        max_output_tokens: int | None = None,
+    ) -> Iterator[str | StreamEnd]:
+        """Plain-text answer, yielded as text deltas, then one ``StreamEnd``.
+
+        Raises an ``AIError`` subclass on failure (possibly after some text was yielded).
+        """
         ...
 
     def generate_structured(

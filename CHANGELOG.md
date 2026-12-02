@@ -2,6 +2,19 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.13.0-dev] — 2026-12-02 — AI-native Phase 2: Research Copilot
+
+On branch `phase-2-copilot`. Details, live check and limits: `docs/AI_NATIVE_PHASE_2.md`.
+
+### Added
+- **Research Copilot:** a chat for each research session that answers only from the session's evidence and claims. Answers stream sentence by sentence, with citation chips that open the cited excerpt and its locator.
+- **Grounding check in code:** every sentence must cite a record given to the model that turn, or say "Not found in this session's evidence". Other sentences and invented ids are removed on the server, so they're never shown or stored. When nothing matches, no model call is made.
+- **Streaming model calls:** `stream_text` in the OpenAI-compatible client and `LLMService`, with the same budget check and usage logging as other calls.
+- **API:** `GET /research/sessions/{id}/copilot` and `POST /research/sessions/{id}/copilot/messages` (server-sent events).
+- **Migration 0011:** adds `copilot_messages` (private per person and session), with row-level security on PostgreSQL.
+- **Prompt:** `copilot_answer` v1.
+- **Tests:** 38 new Python tests and 2 browser journeys. Python suite: 496 passed. Browser tests: 7 passed.
+
 ## [0.12.0-dev] — 2026-12-02 — AI-native Phase 1: web app and Run research
 
 Details and the Phase 2 handoff: `docs/AI_NATIVE_PHASE_1.md`. Deployment: `docs/DEPLOY_WEB_AND_API.md`.
