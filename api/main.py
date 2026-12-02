@@ -160,10 +160,10 @@ def _register_routes(app: FastAPI) -> None:
         """Liveness plus whether the database schema is current. No sign-in needed; reveals no config."""
         try:
             status = get_schema_status()
-            db = "ok" if status.is_up_to_date else "needs_migration"
+            db = "ok" if status.is_up_to_date else "ahead_of_code" if status.is_ahead else "needs_migration"
         except Exception:
             db = "unavailable"
-        return {"status": "ok" if db == "ok" else "degraded", "database": db, "version": API_VERSION}
+        return {"status": "ok" if db in ("ok", "ahead_of_code") else "degraded", "database": db, "version": API_VERSION}
 
     @app.get(f"{PREFIX}/me", tags=["people"], response_model=Me)
     def me(actor: Actor = person) -> Me:

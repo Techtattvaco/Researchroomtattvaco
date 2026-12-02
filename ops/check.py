@@ -44,6 +44,9 @@ def run_checks() -> list[tuple[str, str, str]]:
         status = get_schema_status(settings.database_url)
         if status.is_up_to_date:
             add(PASS, "schema", f"at latest revision {status.head_revision}")
+        elif status.is_ahead:
+            add(WARN, "schema", f"at {status.current_revision}, newer than this code ({status.head_revision}): "
+                                "deploy the latest code")
         else:
             add(FAIL, "schema", f"at {status.current_revision}, latest is {status.head_revision}: run alembic upgrade head")
     except DatabaseError as exc:

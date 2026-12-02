@@ -52,6 +52,8 @@ row(
 )
 if health.schema_up_to_date:
     schema_badge = ("Up to date", "success")
+elif health.schema_ahead:
+    schema_badge = ("Newer than this app: deploy pending", "warning")
 elif health.schema_current is None:
     schema_badge = ("Not initialised", "warning")
 else:

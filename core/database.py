@@ -92,6 +92,9 @@ def check_connection(database_url: str | None = None) -> None:
 class SchemaStatus:
     current_revision: str | None
     head_revision: str | None
+    # False when the database is at a revision this code has no migration for: it was
+    # upgraded by a newer release that isn't deployed here yet.
+    current_known: bool = True
 
     @property
     def is_initialized(self) -> bool:
@@ -100,6 +103,18 @@ class SchemaStatus:
     @property
     def is_up_to_date(self) -> bool:
         return self.current_revision is not None and self.current_revision == self.head_revision
+
+    @property
+    def is_ahead(self) -> bool:
+        """The database is newer than this code (a migration applied before its code deployed)."""
+        return self.current_revision is not None and not self.current_known
+
+    @property
+    def is_compatible(self) -> bool:
+        """Safe to run this code: up to date, or ahead. Migrations only add (expand first,
+        never drop in the same release), so older code keeps working on a newer schema. A
+        database *behind* the code is not compatible: the code may need tables it lacks."""
+        return self.is_up_to_date or self.is_ahead
 
 
 def get_schema_status(database_url: str | None = None) -> SchemaStatus:
@@ -115,4 +130,12 @@ def get_schema_status(database_url: str | None = None) -> SchemaStatus:
             current = MigrationContext.configure(conn).get_current_revision()
     except SQLAlchemyError as exc:
         raise DatabaseError(f"Cannot read schema revision: {exc.__class__.__name__}") from exc
-    return SchemaStatus(current_revision=current, head_revision=head)
+    return SchemaStatus(current_revision=current, head_revision=head,
+                        current_known=current is None or _known_revision(script, current))
+
+
+def _known_revision(script, revision: str) -> bool:
+    try:
+        return script.get_revision(revision) is not None
+    except Exception:  # alembic raises for a revision id it has no file for
+        return False

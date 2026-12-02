@@ -47,3 +47,13 @@ def test_health_ready_and_no_secrets(migrated_db, monkeypatch):
     assert health.ready
     assert health.ai_configured
     assert "sk-should-not-leak" not in repr(health)
+
+
+def test_health_ready_when_database_is_ahead_of_code(migrated_db):
+    from sqlalchemy import create_engine, text
+
+    with create_engine(migrated_db).begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '9999_from_a_newer_release'"))
+    health = get_system_health()
+    assert health.schema_ahead and not health.schema_up_to_date
+    assert health.ready

@@ -119,3 +119,28 @@ def test_source_with_evidence_cannot_be_deleted(migrated_db):
         s.flush()
         s.delete(source)
         s.flush()
+
+
+def _stamp(database_url, revision):
+    from sqlalchemy import create_engine, text
+
+    with create_engine(database_url).begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = :r"), {"r": revision})
+
+
+def test_database_ahead_of_code_is_compatible(migrated_db):
+    """A migration applied before its code is deployed must not stop the running app."""
+    _stamp(migrated_db, "9999_from_a_newer_release")
+    status = get_schema_status()
+    assert status.is_ahead and status.is_compatible and not status.is_up_to_date
+
+
+def test_database_behind_code_is_not_compatible(migrated_db):
+    from alembic.script import ScriptDirectory
+    from tests.conftest import alembic_config
+
+    script = ScriptDirectory.from_config(alembic_config(migrated_db))
+    previous = script.get_revision(script.get_current_head()).down_revision
+    _stamp(migrated_db, previous)
+    status = get_schema_status()
+    assert not status.is_ahead and not status.is_compatible
