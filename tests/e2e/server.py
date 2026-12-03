@@ -44,6 +44,7 @@ os.environ.update({
     "API_CORS_ORIGINS": os.environ.get("E2E_WEB_ORIGIN", "http://localhost:3100"),  # browser uploads
     "BOOTSTRAP_ADMIN_EMAIL": "",
     "LOG_FORMAT": "text",
+    "FULLTEXT_FETCH": "true",  # served by a stand-in fetcher below: never the real internet
 })
 
 import jwt  # noqa: E402
@@ -267,6 +268,18 @@ class ConceptEmbedder:
         return out
 
 
+def _fake_fulltext() -> None:
+    """Every work has an open-access PDF at a stand-in address; downloading it returns a small PDF."""
+    from integrations import fulltext
+    from tests.fixtures.documents import PORT_TEXT, make_pdf
+
+    pdf = make_pdf([PORT_TEXT])
+    fulltext.open_access_links = lambda **kw: fulltext.LinkReport(
+        links=[fulltext.Link(f"https://oa.e2e.example/{kw.get('openalex_id')}.pdf", "pdf", "OpenAlex: E2E repository", "cc-by")],
+        is_open_access=True)
+    fulltext.safe_download = lambda url, max_bytes: fulltext.Downloaded(url, "application/pdf", pdf)
+
+
 def _seed_copilot_session() -> None:
     """A session with recorded evidence and a claim (evidence can't be recorded in the new web
     app until Phase 3), recorded through the real services as the owner."""
@@ -313,6 +326,7 @@ def build_app():
     from services import embedding_service
 
     embedding_service.set_client(ConceptEmbedder())  # search by meaning, without a network call
+    _fake_fulltext()
     embedding_service.index_pending()
     model, catalogue = ScriptedModel(), _catalogue()
     llm_service.build_default_client = lambda settings=None: model

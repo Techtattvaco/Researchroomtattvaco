@@ -76,6 +76,17 @@ def _provenance(c: SourceCandidate, query: str, when: datetime) -> str:
 
 @requires("research.write")
 def register_candidate(session_id: int, candidate: SourceCandidate, query: str) -> RegistrationResult:
+    """Register a catalogue result to a session (creating the source if new). Afterwards, a
+    background job looks for an open-access full text and attaches it (``fulltext_service``)."""
+    result = _register(session_id, candidate, query)
+    if result.created_source or result.linked:
+        from services import fulltext_service
+
+        fulltext_service.request_automatically(session_id, result.source_id)
+    return result
+
+
+def _register(session_id: int, candidate: SourceCandidate, query: str) -> RegistrationResult:
     now = datetime.now(timezone.utc)
     with session_scope() as s:
         if s.get(ResearchSession, session_id) is None:
@@ -138,6 +149,9 @@ class SessionSourceView:
     discovery_query: str | None
     provenance_notes: str | None
     added_at: datetime
+    fulltext_status: str | None = None   # automatic open-access full text: queued, fetched, not_available, failed
+    fulltext_note: str | None = None
+    fulltext_url: str | None = None
 
 
 def session_sources(session_id: int) -> list[SessionSourceView]:
@@ -152,7 +166,7 @@ def session_sources(session_id: int) -> list[SessionSourceView]:
             SessionSourceView(src.id, src.title, src.author, src.publisher, src.publication_date,
                               src.source_url, src.doi, src.access_status, src.provider,
                               src.external_id, link.discovery_query, src.provenance_notes,
-                              link.created_at)
+                              link.created_at, src.fulltext_status, src.fulltext_note, src.fulltext_url)
             for src, link in rows
         ]
 

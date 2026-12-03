@@ -60,6 +60,9 @@ export type SessionSource = {
   provider: string | null;
   discovery_query: string | null;
   added_at: string;
+  fulltext_status: "queued" | "fetched" | "not_available" | "failed" | null;
+  fulltext_note: string | null;
+  fulltext_url: string | null;
 };
 
 export type Proposal = {

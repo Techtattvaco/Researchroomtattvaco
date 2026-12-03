@@ -227,6 +227,13 @@ class DiscoveryKind(StrEnum):  # what a Discovery Feed candidate is
     SUBJECT = "subject"  # a new subject idea, backed by works the agent found
 
 
+class FullTextStatus(StrEnum):  # automatic open-access full text for a source
+    QUEUED = "queued"
+    FETCHED = "fetched"            # a copy was downloaded and attached as a document
+    NOT_AVAILABLE = "not_available"  # no open-access copy listed, or none could be downloaded
+    FAILED = "failed"              # an unexpected error; can be retried
+
+
 class CopilotRole(StrEnum):  # AI-native Phase 2: who wrote a Copilot message
     PERSON = "person"
     COPILOT = "copilot"

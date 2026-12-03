@@ -102,6 +102,11 @@ class Settings:
     embeddings_provider: str = "none"
     embeddings_url: str | None = None      # default: <SUPABASE_URL>/functions/v1/embed
     embeddings_secret: str | None = None   # shared with the function (its EMBED_SECRET)
+    # Automatic full texts: when a source is registered, look for a legitimate open-access copy
+    # (OpenAlex locations, arXiv; Unpaywall when UNPAYWALL_EMAIL is set) and attach it as a
+    # document. Off in tests, which never touch the network.
+    fulltext_fetch: bool = True
+    unpaywall_email: str | None = None     # Unpaywall asks callers to identify with an email
 
     @property
     def embeddings_ready(self) -> bool:
@@ -264,6 +269,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         embeddings_provider=embeddings_provider,
         embeddings_url=_env("EMBEDDINGS_URL") or (f"{supabase_url}/functions/v1/embed" if supabase_url else None),
         embeddings_secret=_env("EMBEDDINGS_SECRET"),
+        fulltext_fetch=(_env("FULLTEXT_FETCH") or ("false" if app_env == "test" else "true")).lower()
+        in ("1", "true", "yes", "on"),
+        unpaywall_email=_env("UNPAYWALL_EMAIL"),
     )
 
 

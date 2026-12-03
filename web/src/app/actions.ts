@@ -258,3 +258,12 @@ export async function indexSearchNow(): Promise<ActionState & { message?: string
   if (!res.ok) return { error: res.error.message };
   return res.data.queued ? { message: "Indexing queued. Refresh in a minute to see the counts." } : { error: res.data.message };
 }
+
+// --- Automatic open-access full texts ---
+
+export async function findFullText(sessionId: number, sourceId: number): Promise<ActionState> {
+  const res = await apiPost(`/research/sessions/${id(sessionId)}/sources/${id(sourceId)}/fulltext`);
+  if (!res.ok) return { error: res.error.message };
+  refresh();
+  return null;
+}

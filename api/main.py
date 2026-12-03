@@ -48,7 +48,7 @@ from core.exceptions import (
 )
 from schemas.research import ResearchInput
 from core.logging_config import get_logger
-from services import copilot_service, llm_service, proposal_service, research_service, source_service, user_service
+from services import copilot_service, fulltext_service, llm_service, proposal_service, research_service, source_service, user_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
 from services.user_service import AccessNotGranted, NotSignedIn
@@ -258,6 +258,14 @@ def _register_routes(app: FastAPI) -> None:
         with acting_as(actor):
             research_service.get_session(session_id)
             return source_service.session_sources(session_id)
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/sources/{{source_id}}/fulltext", tags=["sources"])
+    def find_fulltext(session_id: int, source_id: int, actor: Actor = person) -> dict:
+        """Look (again) for an open-access full text of this source and attach it as a document.
+        Runs in the background; the source's ``fulltext_status`` shows the outcome."""
+        with acting_as(actor):
+            job_id = fulltext_service.request(session_id, source_id, force=True)
+            return {"queued": job_id is not None, "job_id": job_id}
 
     # Agents
 

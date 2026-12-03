@@ -70,6 +70,9 @@ test("researcher: question → Run research (live) → approve a proposal → so
   await expect(page.getByRole("heading", { name: "Sources (1)" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Pepper and the Monsoon: Malabar Trade" })).toHaveCount(0); // no URL
   await expect(page.getByText(/found with "monsoon pepper trade/)).toBeVisible();
+  // Its open-access full text is fetched and attached in the background (no upload needed).
+  await expect(page.getByText("Full text attached")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/Open-access copy from OpenAlex: E2E repository, licence cc-by/)).toBeVisible();
 });
 
 test("owner can accept the drafted plan", async ({ page }) => {
