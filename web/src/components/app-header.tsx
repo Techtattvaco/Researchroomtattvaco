@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { getMe, type Me } from "@/lib/api";
 import { NavLinks, type NavItem } from "./nav-links";
 
-/** The Streamlit app, for features not yet moved to the new app (Phase 5 retires it). Optional. */
+/** The Streamlit app, for the few features not yet moved (claim verification). Optional. */
 const CLASSIC_APP_URL = process.env.NEXT_PUBLIC_CLASSIC_APP_URL;
 
 export function AppHeader() {
@@ -20,11 +20,16 @@ async function HeaderWithPerson() {
 }
 
 function navItems(me?: Me): NavItem[] {
+  const can = (p: string) => Boolean(me?.permissions.includes(p));
   const items: NavItem[] = [{ href: "/", label: "Research" }];
-  if (me?.permissions.includes("research.write")) items.push({ href: "/research/new", label: "New session" });
-  if (me) items.push({ href: "/review", label: "Review" });
-  if (me) items.push({ href: "/discovery", label: "Discovery" });
-  if (CLASSIC_APP_URL) items.push({ href: CLASSIC_APP_URL, label: "Evidence, library & admin", external: true });
+  if (can("research.write")) items.push({ href: "/research/new", label: "New session" });
+  if (me) items.push({ href: "/projects", label: "Projects" }, { href: "/library", label: "Library" }, { href: "/review", label: "Review" },
+    { href: "/discovery", label: "Discovery" });
+  if (can("users.manage")) items.push({ href: "/team", label: "Team" });
+  if (can("system.view")) items.push({ href: "/admin", label: "Admin" });
+  if (me) items.push({ href: "/account", label: "Account" });
+  // Verifying claims is still done in the Streamlit app until it is moved too.
+  if (CLASSIC_APP_URL) items.push({ href: CLASSIC_APP_URL, label: "Classic app", external: true });
   return items;
 }
 

@@ -8,7 +8,10 @@ const KIND_LABEL: Record<string, string> = {
   evidence: "Quote (Reader)",
   claim: "Claim (Analyst)",
   contradiction: "Contradiction (Analyst)",
+  dossier_section: "Dossier section (Writer)",
 };
+
+type DraftSentence = { text: string; claim_ids: number[] };
 
 type Side = { evidence_id: number; basis: string; source_title: string };
 type Link_ = { evidence_id: number; relationship: string; basis: string };
@@ -43,6 +46,17 @@ export function ProposalCard({ p, canDecide, showSession = false }: { p: InboxPr
                 </li>
               ))}
             </ul>
+          </>
+        ) : p.kind === "dossier_section" ? (
+          <>
+            <p className="font-medium">{String(d.heading ?? p.title)}</p>
+            <p className="leading-relaxed">
+              {((d.sentences as DraftSentence[] | undefined) ?? []).map((s, i) => (
+                <span key={i}>
+                  {s.text} <span className="text-xs text-zinc-500">(claims {s.claim_ids.join(", ")})</span>{" "}
+                </span>
+              ))}
+            </p>
           </>
         ) : p.kind === "contradiction" ? (
           <ul className="space-y-1">

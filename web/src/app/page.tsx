@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AppHeader } from "@/components/app-header";
 import { buttonClass, card, Empty, ErrorNote, Section } from "@/components/ui";
-import { apiGet, getMe, type SessionChoice } from "@/lib/api";
+import { apiGet, getMe, type Dashboard, type SessionChoice } from "@/lib/api";
 
 export default function Home() {
   return (
@@ -30,10 +30,21 @@ async function Dashboard() {
     );
   }
 
-  const sessions = await apiGet<SessionChoice[]>("/research/sessions");
+  const [sessions, dash] = await Promise.all([apiGet<SessionChoice[]>("/research/sessions"), apiGet<Dashboard>("/dashboard")]);
   const canWrite = me.data.permissions.includes("research.write");
+  const o = dash.ok ? dash.data.overview : null;
   return (
     <>
+      {o && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {([["Active research", o.active_research_sessions, "/"], ["Claims waiting for review", o.claims_pending_review, "/library"],
+             ["Active projects", o.active_projects, "/projects"], ["Saved dossiers", o.dossiers, "/library"]] as const).map(([label, n, href]) => (
+            <Link key={label} href={href} className={`p-3 hover:bg-zinc-50 dark:hover:bg-zinc-900 ${card}`}>
+              <div className="text-2xl font-semibold">{n}</div><div className="text-xs text-zinc-500">{label}</div>
+            </Link>
+          ))}
+        </div>
+      )}
       <Section
         title="Research sessions"
         action={

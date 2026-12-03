@@ -314,4 +314,50 @@ export type DiscoveryFeed = {
   items: DiscoveryItem[];
   counts: Record<string, number>;
   last_run: { id: number; status: string; summary: string | null; error: string | null; created_at: string; finished_at: string | null } | null;
+
+// --- Phase 5: dossier, Idea Lab, projects, team, admin, dashboard, library ---
+
+export type DossierVersion = { id: number; version: number; title: string; status: string; change_summary: string | null; created_at: string };
+export type DossierPreview = { markdown: string; versions: DossierVersion[] };
+
+export type IdeaElement = { text: string; ai_label: string; effective_label: string; claims: { id: number; text: string; status: string }[]; problem: string | null };
+export type Idea = {
+  id: number; title: string; logline: string | null; synopsis: string | null; format: string; creative_status: string;
+  score: number | null; band: string; scores: Record<string, number>; score_rationale: string | null;
+  elements: IdeaElement[]; sensitivity_notes: string[]; integrity_warnings: string[]; editorial_note: string | null;
+  prompt: string | null; created_at: string; label_problems: number;
+};
+export type IdeaLab = { ideas: Idea[]; supported_claims: number; formats: string[] };
+
+export type ProjectRow = { id: number; title: string; status: string };
+export type ProjectDetail = {
+  id: number; title: string; description: string | null; project_type: string; status: string;
+  sessions: { id: number; title: string; status: string }[]; idea_count: number; created_at: string;
+};
+
+export type UserRow = { id: number; email: string; display_name: string; role: string; is_active: boolean; last_login_at: string | null; created_at: string };
+export type AuditRow = { id: number; created_at: string; actor: string; action: string; entity_type: string; entity_id: number | null; details: Record<string, unknown> };
+
+export type AdminOverview = {
+  health: { app_env: string; database_backend: string; database_url_display: string; database_reachable: boolean; schema_current: string | null; schema_head: string | null; ai_provider: string; ai_configured: boolean; ai_model: string | null; error: string | null; schema_ahead?: boolean };
+  checks: [string, string, string][];
+  usage: { calls: number; succeeded: number; input_tokens: number; output_tokens: number; cost_usd: number | null; unpriced_calls: number };
+  today: { tokens: number; cost_usd: number };
+  recent: { created_at: string; operation: string; model: string; prompt: string; status: string; error_type: string | null; input_tokens: number | null; output_tokens: number | null; latency_ms: number | null }[];
+  providers: { name: string; organization: string | null; access_status: string; capabilities: string[]; website_url: string | null }[];
+};
+
+export type LibraryCounts = { dossiers: number; sources: number; claims: number; evidence: number; ideas: number; projects: number; discoveries: number };
+export type Dashboard = {
+  overview: { active_projects: number; active_research_sessions: number; claims_pending_review: number; dossiers: number; discoveries_awaiting_review: number };
+  library: LibraryCounts;
+  recent_dossiers: { id: number; title: string; version: number; status: string; session_title: string | null; updated_at: string | null }[];
+};
+export type Library = {
+  counts: LibraryCounts;
+  dossiers: Dashboard["recent_dossiers"];
+  sources: { id: number; title: string; author: string | null; publication_date: string | null; source_type: string; access_status: string; source_url: string | null }[];
+  claims: { id: number; claim_text: string; verification_status: string; confidence_level: string; session_title: string | null }[];
+  ideas: { id: number; title: string; logline: string | null; format: string; creative_status: string; score: number | null }[];
+  projects: [number, string, string][];
 };
