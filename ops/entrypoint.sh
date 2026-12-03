@@ -1,7 +1,7 @@
 #!/bin/sh
-# Container entrypoint. Set RUN_MIGRATIONS=1 to apply database migrations at start-up
-# (fine for a single instance; with several instances, run `alembic upgrade head` once
-# as a separate step before rolling out).
+# Container entrypoint: the Research Room API. Set RUN_MIGRATIONS=1 to apply database
+# migrations at start-up (fine for a single instance; with several instances, run
+# `alembic upgrade head` once as a separate step before rolling out).
 set -eu
 
 if [ "${RUN_MIGRATIONS:-0}" = "1" ]; then
@@ -15,4 +15,5 @@ python -m ops.check || {
     exit 1
 }
 
-exec streamlit run app.py
+exec uvicorn api.main:create_app --factory --host 0.0.0.0 --port "${PORT:-8000}" \
+    --proxy-headers --forwarded-allow-ips '*'

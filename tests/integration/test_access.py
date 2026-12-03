@@ -3,14 +3,13 @@
 import importlib
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
-from config import PROJECT_ROOT, load_settings, reset_settings_cache
+from config import load_settings, reset_settings_cache
 from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as, can, require, set_actor
 from core.database import session_scope
 from core.enums import MemberRole
 from core.exceptions import ConfigurationError
-from core.models import AuditLog, Claim, User
+from core.models import AuditLog, User
 from schemas.evidence import ClaimInput, VerificationInput
 from schemas.research import ProjectInput, ResearchInput
 from services import evidence_service, project_service, research_service, user_service
@@ -253,51 +252,6 @@ def test_auth_configuration(monkeypatch):
     assert load_settings().auth_mode == "oidc"
 
 
-# --- UI ----------------------------------------------------------------------------------
-
-def _set_local_role(role):
-    actor = user_service.resolve_local_actor()
-    with session_scope() as s:
-        s.get(User, actor.user_id).role = role
-
-
-def test_viewer_in_app_sees_read_only_and_refusals(migrated_db):
-    _set_local_role("viewer")
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
-    at.run()
-    assert not at.exception, at.exception
-    sidebar = " ".join(m.value for m in at.sidebar.markdown)
-    assert "Viewer" in sidebar and "read-only" in sidebar
-    at.switch_page("app_pages/research_studio.py").run()
-    assert not at.exception, at.exception
-    [btn] = [b for b in at.button if b.label == "Create research"]
-    assert btn.disabled, "create is disabled for viewers (and refused by the service if attempted)"
-    assert any("read-only" in c.value for c in at.caption)
-    assert research_service.session_choices() == []
-
-
-def test_team_page_for_owner(migrated_db):
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "team.py"), default_timeout=30)
-    at.run()
-    assert not at.exception, at.exception
-    [email] = [t for t in at.text_input if t.label == "Email *"]
-    email.input("writer@example.test")
-    [b] = [b for b in at.button if b.label == "Add person"]
-    b.click().run()
-    assert not at.exception, at.exception
-    assert any(u.email == "writer@example.test" and u.role == "viewer" for u in user_service.list_users())
-    assert len(at.dataframe) == 1, "audit trail visible to owner"
-
-
-def test_team_page_refused_for_editor(migrated_db):
-    _set_local_role("editor")
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "team.py"), default_timeout=30)
-    at.run()
-    assert not at.exception
-    assert any("Only admins and owners" in e.value for e in at.error)
-
-
-
 # --- My account vs Administration (researchers must not see system details) ---------------
 
 def test_researcher_cannot_read_system_details(migrated_db):
@@ -330,42 +284,3 @@ def test_ai_status_reveals_only_availability(migrated_db, monkeypatch):
                           prompt_hash="h", status="succeeded", total_tokens=5))
     status = llm_service.ai_status(capped)
     assert status.state == "limit_reached" and "secret-model" not in status.message and "5" not in status.message
-
-
-def test_account_page_for_researcher_shows_no_system_details(migrated_db):
-    _set_local_role("researcher")
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "account.py"), default_timeout=30)
-    at.run()
-    assert not at.exception, at.exception
-    text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
-    assert "Researcher" in text and "Your access" in [h.value for h in at.subheader]
-    for leak in ("sqlite", "postgresql", "Groq", "OpenAlex", "tokens", "Schema revision"):
-        assert leak not in text, f"My account must not show {leak!r}"
-
-
-def test_administration_refused_for_researcher(migrated_db):
-    _set_local_role("researcher")
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "administration.py"), default_timeout=30)
-    at.run()
-    assert not at.exception
-    assert any("Only admins and owners" in e.value for e in at.error)
-    assert not any("sqlite" in m.value for m in at.markdown)
-
-
-def test_navigation_hides_admin_pages_from_researchers(migrated_db):
-    _set_local_role("researcher")
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
-    at.run()
-    assert not at.exception, at.exception
-    with pytest.raises(Exception):
-        at.switch_page("app_pages/administration.py").run()
-
-
-def test_navigation_shows_admin_pages_to_owner(migrated_db):
-    """Counterpart of the researcher test: the same switch succeeds for an owner."""
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
-    at.run()
-    at.switch_page("app_pages/administration.py").run()
-    assert not at.exception, at.exception
-    assert any(t.value == "Administration" for t in at.title)
-    assert "Health checks" in [h.value for h in at.subheader]

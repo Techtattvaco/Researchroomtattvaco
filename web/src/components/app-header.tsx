@@ -3,9 +3,6 @@ import { Suspense } from "react";
 import { getMe, type Me } from "@/lib/api";
 import { NavLinks, type NavItem } from "./nav-links";
 
-/** The Streamlit app, kept reachable until it is retired. Optional. */
-const CLASSIC_APP_URL = process.env.NEXT_PUBLIC_CLASSIC_APP_URL;
-
 export function AppHeader() {
   return (
     <Suspense fallback={<Header />}>
@@ -28,8 +25,6 @@ function navItems(me?: Me): NavItem[] {
   if (can("users.manage")) items.push({ href: "/team", label: "Team" });
   if (can("system.view")) items.push({ href: "/admin", label: "Admin" });
   if (me) items.push({ href: "/account", label: "Account" });
-  // The Streamlit app, until it is retired (Phase 5 step 6).
-  if (CLASSIC_APP_URL) items.push({ href: CLASSIC_APP_URL, label: "Classic app", external: true });
   return items;
 }
 

@@ -2,6 +2,35 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.18.0-dev] — 2026-12-03 — Streamlit retired
+
+The web app (Vercel) and API (Render) are now the whole product. The last version with the Streamlit app is the git tag `streamlit-final`.
+
+### Removed
+- **The Streamlit app:** `app.py`, `app_pages/`, `ui/`, `.streamlit/config.toml` and the Streamlit devcontainer.
+- **The "Classic app" link** in the web app's navigation, and the `NEXT_PUBLIC_CLASSIC_APP_URL` setting.
+- **Streamlit-only tests:** the page tests (`test_app_smoke.py`, `test_*_ui.py`, `test_components.py`, `test_status.py`, `test_demo.py`) and the page tests in `test_access.py` and `test_idea_service.py`. The rules those pages enforced are still covered by the service, API and browser tests.
+- **Dependencies:** `streamlit` and `Authlib` (used only by Streamlit's sign-in), and the 17 packages only they pulled in (among them pandas, pyarrow and altair).
+
+### Changed
+- **The container image** (`Dockerfile`, `ops/entrypoint.sh`) now runs the API on port 8000, with its health check on `/api/v1/health`. Render doesn't use the image, so the live API is unaffected.
+- **`ops.check`** checks that the API can verify sign-in tokens (`SUPABASE_URL`). It no longer looks for `.streamlit/secrets.toml` and Authlib.
+- **`config.py`** no longer reads Streamlit secrets. Settings come only from environment variables or `.env`.
+- **CI** runs pyflakes on the remaining app folders.
+- **Docs:**
+  - The README, `docs/DEPLOYMENT.md` and `docs/DEPLOY_WEB_AND_API.md` describe the web app and API.
+  - `docs/SECURITY_REVIEW.md` has a note on which of its findings are now historical.
+  - `docs/TASK_TRACKER.md` lists the AI-native phases.
+
+### Fixed
+- **Document uploads would have broken without Streamlit:** `python-multipart`, which FastAPI needs for uploads, was installed only because Streamlit depended on it. It is now a direct dependency.
+- **Wrong test count in 0.17.0:** that entry listed 20 browser tests; there are 19.
+
+### Tests
+- **Python suite:** 470 passed, run in a fresh environment without Streamlit installed and rebased onto the automatic full-text change.
+- **Web:** type check, lint and production build pass.
+- **Browser tests:** 19 passed.
+
 ## [Unreleased] — Automatic open-access full texts
 
 ### Added

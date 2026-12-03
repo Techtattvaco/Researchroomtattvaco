@@ -31,7 +31,7 @@ jobs:
           cache-dependency-path: requirements.lock
       - run: pip install -r requirements.lock
       - name: Static check (undefined names, unused imports)
-        run: python -m pyflakes agents api app.py app_pages config.py core integrations ops prompts repositories schemas services ui
+        run: python -m pyflakes agents api config.py core integrations ops prompts repositories schemas services
       - name: Tests (scripted model, no network)
         run: python -m pytest -q
 

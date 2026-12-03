@@ -5,7 +5,6 @@
 # added when the milestone that needs them is implemented:
 #   plotly            -> when the first chart is built
 
-streamlit>=1.40,<2
 SQLAlchemy>=2.0,<3
 alembic>=1.13,<2
 python-dotenv>=1.0,<2
@@ -13,10 +12,10 @@ openai>=3.0,<4    # Responses API structured outputs (verified against 3.60)
 requests>=2.31,<3 # source provider HTTP (OpenAlex)
 pymupdf>=1.24,<3  # PDF text extraction with page labels (verified against 2.2)
 python-docx>=1.1,<2 # DOCX text extraction (verified against 1.2)
-Authlib>=1.3.2,<2 # required by Streamlit's st.login (AUTH_MODE=oidc)
 psycopg[binary]>=3.2,<4 # PostgreSQL driver (verified against 3.3 / PostgreSQL 16)
 fastapi>=0.115,<1        # HTTP API for the new web app (verified against 0.165)
-uvicorn>=0.30,<1         # serves the API (already installed with Streamlit)
+uvicorn>=0.30,<1         # serves the API
+python-multipart>=0.0.9,<1 # FastAPI form and file uploads (document upload endpoint)
 PyJWT[crypto]>=2.9,<3    # verifies Supabase Auth sign-in tokens (verified against 2.15)
 
 # Development / testing

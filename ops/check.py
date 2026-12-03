@@ -8,7 +8,6 @@ deploying or upgrading, before sending users to the app.
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 import tempfile
@@ -75,13 +74,10 @@ def run_checks() -> list[tuple[str, str, str]]:
             add(FAIL, "storage", f"{settings.storage_dir} not writable: {exc}")
 
     if settings.auth_mode == "oidc":
-        secrets = PROJECT_ROOT / ".streamlit" / "secrets.toml"
-        add(PASS if secrets.exists() else FAIL, "sign-in secrets",
-            ".streamlit/secrets.toml present" if secrets.exists() else ".streamlit/secrets.toml missing ([auth] section)")
-        add(PASS if importlib.util.find_spec("authlib") else FAIL, "Authlib",
-            "installed" if importlib.util.find_spec("authlib") else "missing: pip install 'Authlib>=1.3.2'")
-        if secrets.exists() and secrets.stat().st_mode & 0o077:
-            add(WARN, "secrets permissions", "secrets.toml is readable by other users; chmod 600 it")
+        signing = settings.supabase_url or settings.supabase_jwt_secret
+        add(PASS if signing else FAIL, "sign-in",
+            "Supabase Auth tokens verified by the API" if signing
+            else "SUPABASE_URL is not set, so the API cannot verify sign-in tokens")
     else:
         add(WARN if settings.app_env == "development" else FAIL, "sign-in",
             "local development identity (no sign-in) — never expose this on a network")

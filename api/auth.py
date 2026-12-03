@@ -2,8 +2,8 @@
 
 - Production (and any AUTH_MODE other than ``local``): every request must carry
   ``Authorization: Bearer <Supabase access token>``. The token's signature, expiry,
-  audience and issuer are checked. Then the email is resolved with the *same* rule as
-  the Streamlit sign-in (``user_service.resolve_oidc_actor``): only emails an admin has
+  audience and issuer are checked. Then the email is resolved by
+  ``user_service.resolve_oidc_actor``: only emails an admin has
   added get in, and the role comes from Research Room's users table, never the token.
 - Only sign-in methods listed in SUPABASE_AUTH_PROVIDERS are trusted (default: google).
   This stops someone creating an email/password account with an owner's address.

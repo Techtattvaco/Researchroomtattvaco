@@ -1,7 +1,7 @@
 """FastAPI application: thin HTTP layer over the existing services and the agent runtime.
 
 Every endpoint runs inside ``acting_as(<signed-in person>)``, so service-level role
-checks (``@requires``) apply exactly as they do in the Streamlit app. Errors from the
+checks (``@requires``) apply to every request. Errors from the
 services are mapped to HTTP status codes with their user-safe messages.
 
 Phase 0 runs agents synchronously inside the request (bounded by the run's limits);

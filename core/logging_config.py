@@ -1,4 +1,4 @@
-"""Logging setup. Safe to call repeatedly (Streamlit reruns scripts often).
+"""Logging setup. Safe to call repeatedly (tests and the worker call it more than once).
 
 Every record passes through a redaction filter that masks API keys, bearer tokens
 and passwords in connection URLs, so a stray exception message cannot leak secrets.
