@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AppHeader } from "@/components/app-header";
 import { ProposalCard } from "@/components/proposal-card";
-import { Badge, card, Empty, ErrorNote, humanize, Section, statusTone } from "@/components/ui";
+import { Badge, buttonClass, card, Empty, ErrorNote, humanize, Section, statusTone } from "@/components/ui";
 import {
   apiGet,
   getMe,
@@ -16,6 +16,7 @@ import {
   type SessionSource,
 } from "@/lib/api";
 import { AnalystPanel, ReaderPanel } from "./agent-panels";
+import { AddClaimForm, AddEvidenceForm, ClaimControls, SuggestClaims } from "./manage";
 import { UploadForm } from "./upload-form";
 
 type Params = Promise<{ id: string }>;
@@ -55,6 +56,8 @@ async function EvidenceCentre({ params }: { params: Params }) {
   }
   const session = detail.data.session;
   const canWrite = me.ok && me.data.permissions.includes("research.write");
+  const canEditorial = me.ok && me.data.permissions.includes("editorial.decide");
+  const sourceOptions = sources.ok ? sources.data.map((s) => ({ id: s.source_id, title: s.title })) : [];
   const runList = runs.ok ? runs.data : [];
   const runsOf = (agent: string) => runList.filter((r) => r.agent === agent);
   const activeOf = (agent: string) => runsOf(agent).find((r) => ACTIVE.has(r.status))?.id ?? null;
@@ -68,7 +71,11 @@ async function EvidenceCentre({ params }: { params: Params }) {
       <Link href={`/research/${sid}`} className="text-sm text-zinc-600 hover:underline dark:text-zinc-400">
         ← {session.title}
       </Link>
-      <h1 className="mt-3 text-2xl font-semibold">Evidence Centre</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <h1 className="text-2xl font-semibold">Evidence Centre</h1>
+        <Link href={`/research/${sid}/sources`} className={`ml-auto ${buttonClass.secondary}`}>Sources &amp; quality</Link>
+        <Link href={`/research/${sid}/audit`} className={buttonClass.secondary}>Citation audit</Link>
+      </div>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{session.research_question}</p>
 
       <Section title={`Documents${documents.ok ? ` (${documents.data.length})` : ""}`}>
@@ -76,7 +83,7 @@ async function EvidenceCentre({ params }: { params: Params }) {
           <div className={`mb-4 p-4 ${card}`}>
             <UploadForm
               sessionId={sid}
-              sources={sources.ok ? sources.data.map((s) => ({ id: s.source_id, title: s.title })) : []}
+              sources={sourceOptions}
             />
           </div>
         )}
@@ -122,6 +129,7 @@ async function EvidenceCentre({ params }: { params: Params }) {
       </Section>
 
       <Section title={`Evidence${evidence.ok ? ` (${evidence.data.length})` : ""}`}>
+        {canWrite && <div className="mb-3"><AddEvidenceForm sessionId={sid} sources={sourceOptions} /></div>}
         {!evidence.ok ? (
           <ErrorNote>{evidence.error.message}</ErrorNote>
         ) : evidence.data.length === 0 ? (
@@ -137,6 +145,7 @@ async function EvidenceCentre({ params }: { params: Params }) {
                   {e.source_retracted && " · source retracted"}
                 </p>
                 {e.notes && <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{e.notes}</p>}
+                {canWrite && <div className="mt-1"><SuggestClaims sessionId={sid} evidenceId={e.id} /></div>}
               </li>
             ))}
           </ul>
@@ -148,6 +157,7 @@ async function EvidenceCentre({ params }: { params: Params }) {
       </Section>
 
       <Section title={`Claims${claims.ok ? ` (${claims.data.length})` : ""}`}>
+        {canWrite && <div className="mb-3"><AddClaimForm sessionId={sid} /></div>}
         {!claims.ok ? (
           <ErrorNote>{claims.error.message}</ErrorNote>
         ) : claims.data.length === 0 ? (
@@ -165,16 +175,20 @@ async function EvidenceCentre({ params }: { params: Params }) {
                 </div>
                 <p className="mt-1">{c.claim_text}</p>
                 <p className="mt-0.5 text-xs text-zinc-500">
+                  Confidence: {humanize(c.confidence_level)}
+                  {" · "}
                   {c.links.length
                     ? c.links.map((l) => `${humanize(l.relationship)}: evidence #${l.evidence.id}`).join(" · ")
                     : "No evidence linked"}
                 </p>
+                {canWrite && <ClaimControls claim={c} evidence={evidence.ok ? evidence.data : []} canEditorial={canEditorial} />}
               </li>
             ))}
           </ul>
         )}
         <p className="mt-2 text-xs text-zinc-500">
-          Verifying a claim is an editor&apos;s decision, made in the Streamlit app&apos;s Evidence page.
+          Marking a claim supported, disputed or contradicted is an editor&apos;s decision. Supported needs supporting
+          evidence with an exact locator, and contradicting evidence can&apos;t be hidden behind supported.
         </p>
       </Section>
 

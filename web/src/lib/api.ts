@@ -314,6 +314,7 @@ export type DiscoveryFeed = {
   items: DiscoveryItem[];
   counts: Record<string, number>;
   last_run: { id: number; status: string; summary: string | null; error: string | null; created_at: string; finished_at: string | null } | null;
+};
 
 // --- Phase 5: dossier, Idea Lab, projects, team, admin, dashboard, library ---
 
@@ -360,4 +361,26 @@ export type Library = {
   claims: { id: number; claim_text: string; verification_status: string; confidence_level: string; session_title: string | null }[];
   ideas: { id: number; title: string; logline: string | null; format: string; creative_status: string; score: number | null }[];
   projects: [number, string, string][];
+};
+
+// --- Phase 5 step 5: Evidence Centre (claims, sources, audit) ---
+
+export type ExtractedClaim = {
+  claim_text: string; claim_type: string; is_opinion: boolean; relationship: string; excerpt_basis: string;
+  uncertainty_note: string; basis_found: boolean;
+};
+
+export type SourceItemFull = {
+  id: number; title: string; author: string | null; publication_date: string | null; source_type: string;
+  access_status: string; source_url: string | null; doi: string | null; evidence_count: number;
+  quality: { total: number; scores: Record<string, number>; rationale: string; created_at: string } | null;
+};
+export type DependencyRow = { id: number; source_id: number; source_title: string; depends_on_source_id: number; depends_on_title: string; dependency_type: string; notes: string | null };
+export type SourceItems = { sources: SourceItemFull[]; dependencies: DependencyRow[] };
+
+export type AuditIssue = { severity: string; code: string; claim_id: number; claim_text: string; message: string };
+export type CitationAudit = {
+  passed: boolean;
+  report: { issues: AuditIssue[]; claims_total: number; claims_supported: number; claims_unverified: number; citations_total: number; links_ai_checked: number; links_total: number; notes: string[] };
+  gaps: { uncertainties: string[]; supporting_questions: string[]; claims_without_evidence: { id: number; text: string }[] };
 };

@@ -1,9 +1,9 @@
 # AI-native Phase 5: Writer, Ideation, finish moving
 
-Status: **in progress** on branch `phase-5-writer-and-pages` (2026-12-03). Steps 1–4 are done
-and tested. Step 5 (the rest of the Evidence Centre) and step 6 (retiring Streamlit) remain.
-The branch must be rebased onto `main` after Phase 4 merges, and migration `0014` must then
-use `down_revision = "0013"`.
+Status: steps 1–5 complete on branch `phase-5-writer-and-pages` (2026-12-03), rebased onto
+`main` with Phase 4. Migration `0014` follows `0013`. Every Streamlit feature now exists in the
+web app. Step 6 (retiring Streamlit) is a separate decision, taken after the team has used the
+new app.
 
 ## Done
 
@@ -19,7 +19,17 @@ Tests:
 - **Python:** 548 passing. New tests cover the Writer (verified-only, editor-only acceptance, re-check, lapsed-claim flag), Ideation (strict labels, clamped scores, background run), the API for every new area including refusals, and access guards for every new write function.
 - **Browser:** 14 journeys passing, 5 of them new. They cover: the Writer, with a researcher refused and an editor accepting and saving a version; the Idea Lab; Projects; Team and Admin for an owner, and hidden from a researcher; and Account, Library and dashboard for a viewer.
 
+| 5. Evidence Centre | `api/evidence.py`, `web/src/app/research/[id]/evidence/manage.tsx`, `.../sources`, `.../audit` | Claims: add, link evidence, set status, edit wording, unlink, AI support check. The rules stay in the services: supported, disputed and contradicted are editorial decisions; supported needs located supporting evidence; contradicting evidence can't sit behind supported; a reworded verified claim goes back for review; and you can't unlink the only evidence of a claim pending review. Evidence: add by hand, or **Suggest claims (AI)**, where suggestions whose quoted basis isn't in the excerpt can't be imported (checked again on the server). Sources & quality: classification, rubric-bounded quality scores, shared origins. Citation audit: issues and research gaps. Service validation errors now return 422 with a readable message, where they used to return 500. |
+
+Tests (after step 5):
+- **Python:** 579 passing.
+- **Browser:** 17 journeys passing, including the full claim workflow. A researcher sends a claim for review and can't choose "Supported"; an AI suggestion with an invented basis can't be imported; an editor verifies the claim; and the journey covers source classification and quality and the citation audit.
+
 ## Remaining
+
+**Step 6: retire Streamlit** (described below). Everything else is done.
+
+<details><summary>Step 5 scope, for the record</summary>
 
 **Step 5: the rest of the Evidence Centre.** It needs API endpoints over services that already
 exist, plus web pages:
@@ -28,6 +38,8 @@ exist, plus web pages:
 - AI assistance (`ai_assist_service.extract_claims`, `import_candidates`, `check_support`);
 - source classification and quality (`classify_source`, `source_quality_service`);
 - the citation audit (`citation_audit_service.audit_session`) and research gaps.
+
+</details>
 
 **Step 6: retire Streamlit.** Do this once step 5 is merged and the team has used the new app:
 - remove the "Classic app" link;

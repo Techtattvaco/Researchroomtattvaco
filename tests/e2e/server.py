@@ -90,6 +90,13 @@ class ScriptedModel:
 
     def generate_structured(self, *, schema, **kwargs):
         time.sleep(TURN_DELAY)
+        if schema.__name__ == "ClaimExtractionOutput":  # "Suggest claims": one real, one with an invented basis
+            data = {"claims": [
+                {"claim_text": "Ships probably left in late August.", "claim_type": "factual", "is_opinion": False,
+                 "relationship": "supports", "excerpt_basis": "probably left in late August", "uncertainty_note": "probably"},
+                {"claim_text": "Ships left on 28 August.", "claim_type": "factual", "is_opinion": False,
+                 "relationship": "supports", "excerpt_basis": "left on 28 August", "uncertainty_note": ""}]}
+            return LLMResult(schema.model_validate(data), "fake-model", "e2e", LLMUsage(300, 100, 400), 5)
         return LLMResult(schema.model_validate(PLAN), "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
 
     def generate_with_tools(self, *, input_items, tools, **kwargs) -> ToolTurn:

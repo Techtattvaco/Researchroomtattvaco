@@ -167,3 +167,86 @@ export async function testAiConnection(): Promise<ActionState & { message?: stri
   const res = await apiPost<{ model: string; latency_ms: number }>("/admin/ai-test");
   return res.ok ? { message: `Connected: ${res.data.model}, ${res.data.latency_ms} ms.` } : { error: res.error.message };
 }
+
+// --- Phase 5 step 5: Evidence Centre ---
+
+const text = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
+
+export async function addEvidence(sessionId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/research/sessions/${id(sessionId)}/evidence`, {
+    source_id: Number(form.get("source_id")), excerpt: text(form, "excerpt"),
+    locator_type: text(form, "locator_type"), locator_value: text(form, "locator_value"), notes: text(form, "notes") || null,
+  }));
+}
+
+export async function addClaim(sessionId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/research/sessions/${id(sessionId)}/claims`, {
+    claim_text: text(form, "claim_text"), claim_type: text(form, "claim_type") || "factual",
+  }));
+}
+
+export async function linkEvidence(claimId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/claims/${id(claimId)}/links`, {
+    evidence_id: Number(form.get("evidence_id")), relationship: text(form, "relationship"),
+    reviewer_notes: text(form, "reviewer_notes") || null,
+  }));
+}
+
+export async function setVerification(claimId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/claims/${id(claimId)}/verification`, {
+    status: text(form, "status"), confidence: text(form, "confidence"), rationale: text(form, "rationale") || null,
+  }));
+}
+
+export async function editClaimText(claimId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/claims/${id(claimId)}/text`, { new_text: text(form, "new_text"), reason: text(form, "reason") }));
+}
+
+export async function unlinkEvidence(linkId: number, reason: string): Promise<ActionState> {
+  return done(await apiPost(`/claim-links/${id(linkId)}/unlink`, { reason }));
+}
+
+export async function supportCheck(linkId: number): Promise<ActionState & { message?: string }> {
+  const res = await apiPost<{ assessment: string; explanation?: string }>(`/claim-links/${id(linkId)}/support-check`);
+  if (!res.ok) return { error: res.error.message };
+  refresh();
+  return { message: `AI second opinion: ${res.data.assessment.replaceAll("_", " ")}` };
+}
+
+export async function extractClaims(evidenceId: number): Promise<{ error?: string; usageLogId?: number; candidates?: import("@/lib/api").ExtractedClaim[] }> {
+  const res = await apiPost<{ usage_log_id: number; candidates: import("@/lib/api").ExtractedClaim[] }>(`/evidence/${id(evidenceId)}/extract-claims`);
+  return res.ok ? { usageLogId: res.data.usage_log_id, candidates: res.data.candidates } : { error: res.error.message };
+}
+
+export async function importClaims(sessionId: number, evidenceId: number, usageLogId: number,
+                                   candidates: import("@/lib/api").ExtractedClaim[]): Promise<ActionState> {
+  const clean = candidates.map(({ basis_found: _drop, ...c }) => c); // eslint-disable-line @typescript-eslint/no-unused-vars
+  return done(await apiPost(`/research/sessions/${id(sessionId)}/evidence/${id(evidenceId)}/import-claims`, {
+    usage_log_id: usageLogId, candidates: clean,
+  }));
+}
+
+export async function classifySource(sourceId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/sources/${id(sourceId)}/classification`, {
+    source_type: text(form, "source_type"), access_status: text(form, "access_status"), note: text(form, "note"),
+  }));
+}
+
+export async function assessQuality(sessionId: number, sourceId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  const n = (k: string) => Number(form.get(k) ?? 0);
+  return done(await apiPost(`/research/sessions/${id(sessionId)}/quality`, {
+    source_id: sourceId, authority: n("authority"), methodology: n("methodology"), relevance: n("relevance"),
+    corroboration: n("corroboration"), context: n("context"), rationale: text(form, "rationale"),
+  }));
+}
+
+export async function addDependency(sessionId: number, _prev: ActionState, form: FormData): Promise<ActionState> {
+  return done(await apiPost(`/research/sessions/${id(sessionId)}/dependencies`, {
+    source_id: Number(form.get("source_id")), depends_on_source_id: Number(form.get("depends_on_source_id")),
+    dependency_type: text(form, "dependency_type"), notes: text(form, "notes") || null,
+  }));
+}
+
+export async function removeDependency(dependencyId: number, reason: string): Promise<ActionState> {
+  return done(await apiPost(`/dependencies/${id(dependencyId)}/remove`, { reason }));
+}
