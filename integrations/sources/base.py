@@ -7,6 +7,7 @@ Search results are discovery leads: metadata about a work, never evidence.
 from __future__ import annotations
 
 import time
+from datetime import date
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol

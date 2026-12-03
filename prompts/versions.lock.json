@@ -27,6 +27,10 @@
     "version": 1,
     "sha256": "d52d0ebe9533db36b012f3adaf3c4398e7ab74009c37a406fa5161860b1f2de7"
   },
+  "ideation_agent": {
+    "version": 1,
+    "sha256": "657a24082e05b6e5844b6e38f59c21255782c6c5ffc8bdf4213d38124030a6d1"
+  },
   "reader_agent": {
     "version": 1,
     "sha256": "d6b99523f38654761f35ae8b1d39a3c87982ba7be1eadcca0dc2fbaed5ef6239"
@@ -38,5 +42,9 @@
   "scout_agent": {
     "version": 1,
     "sha256": "01e2468d66579aa98b78bba4a00dce91bdb28c1fa0f99dfdbbdbecffb7d30188"
+  },
+  "writer_agent": {
+    "version": 1,
+    "sha256": "1a00e3888b24ed5cbdbcd0a6b91d403e3081f8b5c8703f42ce3dee845b3ca94a"
   }
 }

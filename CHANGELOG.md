@@ -2,6 +2,25 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.16.0-dev] — 2026-12-03 — AI-native Phase 5: Writer, Ideation, and every page in the web app
+
+Details and release steps: `docs/AI_NATIVE_PHASE_5.md`.
+
+### Added
+- **Writer agent:** drafts dossier narrative from verified claims only. Every sentence cites the claims it rests on, checked in code. Editors accept sections into a labelled "Narrative" part of the dossier, and a sentence is flagged if a cited claim later loses its verified status. Migration 0014 is additive.
+- **Ideation agent:** develops Idea Lab concepts one at a time. An element labelled "verified fact" must cite a supported claim, or the concept is refused.
+- **Web app pages:**
+  - Dossier (with saved versions and downloads) and the Idea Lab.
+  - Projects, Team & access (with the audit trail), Administration, My account, the Knowledge library, and dashboard figures.
+  - The rest of the Evidence Centre: verifying claims, editing, linking and unlinking, AI claim suggestions and support checks, adding evidence and claims by hand, source classification, quality and shared origins, and the citation audit with research gaps.
+
+### Changed
+- `user_service.list_users` is now permission-checked in the service (`users.manage`).
+- Service validation errors return 422 with a readable message, where they used to return 500.
+
+### Fixed
+- A missing import in `integrations/sources/base.py`, flagged by pyflakes.
+
 ## [0.15.0-dev] — 2026-12-03 — AI-native Phase 4: background worker and nightly Discovery
 
 Details, live check and release steps: `docs/AI_NATIVE_PHASE_4.md`.

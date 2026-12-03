@@ -7,7 +7,7 @@ export type NavItem = { href: string; label: string; external?: boolean };
 
 export function NavLinks({ items }: { items: NavItem[] }) {
   const path = usePathname();
-  const active = (href: string) => (href === "/" ? path === "/" || (path.startsWith("/research/") && path !== "/research/new") : path.startsWith(href));
+  const active = (href: string) => (href === "/" ? path === "/" || (path.startsWith("/research/") && path !== "/research/new") : path === href || path.startsWith(`${href}/`));
   return (
     <nav aria-label="Main" className="flex flex-wrap items-center gap-1 text-sm">
       {items.map((item) =>

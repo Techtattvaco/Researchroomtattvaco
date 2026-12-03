@@ -67,6 +67,12 @@ async function Studio({ params }: { params: Params }) {
         <Link href={`/research/${sid}/evidence`} className={`ml-auto ${buttonClass.secondary}`}>
           Evidence Centre
         </Link>
+        <Link href={`/research/${sid}/dossier`} className={buttonClass.secondary}>
+          Dossier
+        </Link>
+        <Link href={`/research/${sid}/ideas`} className={buttonClass.secondary}>
+          Idea Lab
+        </Link>
         <Link href={`/research/${sid}/copilot`} className={buttonClass.secondary}>
           Ask the Copilot
         </Link>

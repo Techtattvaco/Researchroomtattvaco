@@ -90,6 +90,13 @@ class ScriptedModel:
 
     def generate_structured(self, *, schema, **kwargs):
         time.sleep(TURN_DELAY)
+        if schema.__name__ == "ClaimExtractionOutput":  # "Suggest claims": one real, one with an invented basis
+            data = {"claims": [
+                {"claim_text": "Ships probably left in late August.", "claim_type": "factual", "is_opinion": False,
+                 "relationship": "supports", "excerpt_basis": "probably left in late August", "uncertainty_note": "probably"},
+                {"claim_text": "Ships left on 28 August.", "claim_type": "factual", "is_opinion": False,
+                 "relationship": "supports", "excerpt_basis": "left on 28 August", "uncertainty_note": ""}]}
+            return LLMResult(schema.model_validate(data), "fake-model", "e2e", LLMUsage(300, 100, 400), 5)
         return LLMResult(schema.model_validate(PLAN), "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
 
     def generate_with_tools(self, *, input_items, tools, **kwargs) -> ToolTurn:
@@ -100,6 +107,10 @@ class ScriptedModel:
             calls = [self._finish(input_items)]
         elif "search_passages" in names:
             calls = self._reader(outputs)
+        elif "list_verified_claims" in names:
+            calls = self._writer(outputs)
+        elif "propose_concept" in names:
+            calls = self._ideation(outputs)
         elif "list_evidence" in names:
             calls = self._analyst(outputs)
         elif "search_recent" in names:
@@ -129,6 +140,38 @@ class ScriptedModel:
                         "source_ids": ["W1", "W2"], "reason": "Vivid characters and a clear seasonal clock."}))]
         return [ToolCall("d4", "finish", json.dumps({"summary": "Proposed one new source and one subject idea.",
                                                      "queries_tried": ["monsoon pepper trade"], "gaps": []}))]
+
+    @staticmethod
+    def _writer(outputs) -> list[ToolCall]:
+        if not outputs:
+            return [ToolCall("w1", "list_verified_claims", "{}")]
+        if len(outputs) == 1 and outputs[0].get("claims"):
+            cid = outputs[0]["claims"][0]["id"]
+            return [ToolCall("w2", "propose_section", json.dumps({
+                "heading": "The sailing season", "reason": "Dates the departure.",
+                "sentences": [{"text": "Ships probably left Calicut in late August.", "claim_ids": [cid]}]}))]
+        return [ToolCall("w3", "finish", json.dumps({"summary": "One section.", "not_covered": []}))]
+
+    @staticmethod
+    def _ideation(outputs) -> list[ToolCall]:
+        if not outputs:
+            return [ToolCall("i1", "list_claims", "{}")]
+        if len(outputs) == 1 and outputs[0].get("claims"):
+            cid = outputs[0]["claims"][0]["id"]
+            fit = {"suitability": "medium", "rationale": "Works."}
+            return [ToolCall("i2", "propose_concept", json.dumps({
+                "title": "The Late August Fleet", "logline": "Merchants race the monsoon.",
+                "synopsis": "A season on the Malabar coast.", "primary_format": "documentary",
+                "format_suitability": {f: fit for f in ("feature_film", "limited_series", "multi_season_series",
+                                                        "documentary", "docuseries", "anthology", "short_film")},
+                "story_elements": [
+                    {"text": "Ships probably left Calicut in late August.", "label": "verified_fact", "claim_ids": [cid]},
+                    {"text": "A young pilot reads the clouds.", "label": "fictional_invention", "claim_ids": []}],
+                "scores": {"human_conflict": 10, "character_potential": 9, "emotional_resonance": 8,
+                           "visual_potential": 12, "originality": 11, "cultural_historical_richness": 8,
+                           "narrative_structure": 7, "contemporary_relevance": 3, "rationale": "Strong visuals."},
+                "sensitivity_notes": []}))]
+        return [ToolCall("i3", "finish", json.dumps({"summary": "One concept.", "research_needed": []}))]
 
     @staticmethod
     def _reader(outputs) -> list[ToolCall]:
@@ -263,6 +306,31 @@ def build_app():
         from tests.fixtures.documents import PORT_TEXT, make_pdf
 
         return Response(make_pdf(["Front matter.", PORT_TEXT]), media_type="application/pdf")
+
+    @app.post("/__e2e/verified-session", include_in_schema=False)
+    def verified_session(title: str = Query(...)) -> dict:
+        """A research session with one claim verified as supported (claim verification is not in
+        the web app yet). Created through the services, as the test owner."""
+        from core.access import Actor, acting_as
+        from core.database import session_scope as scope
+        from core.models import User as U
+        from schemas.evidence import ClaimInput, EvidenceInput, LinkInput, VerificationInput
+        from schemas.research import ResearchInput
+        from services import evidence_service, research_service, source_service
+
+        with scope() as s:
+            owner = s.query(U).filter_by(email="owner@e2e.test").one()
+            actor = Actor(owner.id, owner.email, owner.display_name, owner.role)
+        with acting_as(actor):
+            sid = research_service.create_session(ResearchInput(title=title, research_question="When did ships leave Calicut?"))
+            src = source_service.register_candidate(sid, _catalogue().search("x").results[0], "monsoon").source_id
+            ev = evidence_service.add_evidence(EvidenceInput(source_id=src, research_session_id=sid, locator_type="page",
+                                                             locator_value="12", excerpt="Ships probably left in late August."))
+            cid = evidence_service.create_claim(ClaimInput(research_session_id=sid,
+                                                           claim_text="Ships probably left Calicut in late August."))
+            evidence_service.link_evidence(LinkInput(claim_id=cid, evidence_id=ev, relationship="supports"))
+            evidence_service.set_verification(VerificationInput(claim_id=cid, status="supported", confidence="unassessed"))
+        return {"session_id": sid, "claim_id": cid}
 
     @app.get("/__e2e/session", include_in_schema=False)
     def mint_session(email: str = Query(...)) -> dict:

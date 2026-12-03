@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agents import runtime
 from agents.scout import run_scout, start_research
@@ -30,6 +30,8 @@ from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from api.discovery import router as discovery_router
 from api.documents import router as documents_router
+from api.evidence import router as evidence_router
+from api.workspace import router as workspace_router
 from integrations.file_store import FileStoreError
 from config import get_settings
 from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as
@@ -100,6 +102,8 @@ def create_app() -> FastAPI:
     _register_routes(app)
     app.include_router(documents_router)  # Phase 3: documents, evidence, Reader/Analyst, review inbox
     app.include_router(discovery_router)  # Phase 4: Discovery Feed and the nightly trigger
+    app.include_router(workspace_router)  # Phase 5: Writer, Ideation, dossier, Idea Lab, moved pages
+    app.include_router(evidence_router)  # Phase 5: claims, verification, sources, citation audit
     return app
 
 
@@ -129,7 +133,16 @@ def _register_errors(app: FastAPI) -> None:
                 return JSONResponse({"error": exc.__class__.__name__, "message": message}, status_code=status)
         return JSONResponse({"error": "InternalError", "message": "Something went wrong."}, status_code=500)
 
+    async def invalid(request: Request, exc: ValidationError) -> JSONResponse:
+        """A service rejected its input (e.g. a score outside the rubric): 422 with a readable reason."""
+        first = (exc.errors() or [{}])[0]
+        where = ".".join(str(p) for p in first.get("loc", ()) if p != "__root__")
+        message = first.get("msg", "Invalid input.").removeprefix("Value error, ")
+        return JSONResponse({"error": "ValidationError", "message": f"{where}: {message}" if where else message},
+                            status_code=422)
+
     app.add_exception_handler(ResearchRoomError, handle)
+    app.add_exception_handler(ValidationError, invalid)
 
 
 # --- Request bodies -----------------------------------------------------------------------

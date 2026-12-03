@@ -24,6 +24,7 @@ from core.models import Claim, Idea, IdeaClaim, ResearchSession
 from core.access import requires
 from prompts import CREATIVE_IDEATION
 from prompts.creative_ideation import OPPORTUNITY_WEIGHTS
+from prompts.ideation_agent import IDEATION_AGENT
 from repositories import audit_repository as audit
 from services.evidence_service import RuleViolation
 from services.llm_service import LLMService
@@ -169,6 +170,61 @@ def generate_concepts(research_session_id: int, *, formats: list[str] | None = N
                           "warnings": len(warnings), "ai_usage_log_id": run.usage_log_id})
             created.append(idea.id)
     return created
+
+
+def check_labels(concept, offered: dict[int, EligibleClaim]) -> None:
+    """Strict check for agent concepts (Ideation agent, Phase 5): refuse instead of downgrading.
+
+    - verified_fact: must cite at least one claim that is supported (not disputed).
+    - supported_interpretation: must cite at least one offered claim.
+    - Any cited id must be one of the offered claims.
+    """
+    problems = []
+    for i, el in enumerate(concept.story_elements, start=1):
+        unknown = [c for c in el.claim_ids if c not in offered]
+        if unknown:
+            problems.append(f"element {i} cites unknown claim id(s) {unknown}")
+        cited = [offered[c] for c in el.claim_ids if c in offered]
+        if el.label == "verified_fact" and not any(c.status == ClaimStatus.SUPPORTED.value for c in cited):
+            problems.append(f"element {i} is labelled verified_fact but cites no supported claim "
+                            "(label it unverified_claim, creative_hypothesis or fictional_invention)")
+        if el.label == "supported_interpretation" and not cited:
+            problems.append(f"element {i} is labelled supported_interpretation but cites no claim")
+    if not concept.story_elements:
+        problems.append("a concept needs story elements")
+    if problems:
+        raise RuleViolation("Concept refused: " + "; ".join(problems) + ".")
+
+
+@requires("research.write")
+def create_agent_concept(research_session_id: int, concept, *, run_id: int) -> int:
+    """Store one concept proposed by the Ideation agent as an AI-generated idea ("exploring").
+
+    Labels are checked strictly first (``check_labels``); scores are clamped and the total
+    computed here, exactly as for ``generate_concepts``.
+    """
+    claims = eligible_claims(research_session_id)
+    offered = {c.id: c for c in claims}
+    check_labels(concept, offered)
+    content, total, warnings = _clean_concept(concept, offered)
+    content["agent_run_id"] = run_id
+    with session_scope() as s:
+        rs = s.get(ResearchSession, research_session_id)
+        if rs is None:
+            raise NotFoundError(f"Research session {research_session_id} not found")
+        idea = Idea(project_id=rs.project_id, research_session_id=research_session_id, title=concept.title[:300],
+                    logline=concept.logline, synopsis=concept.synopsis, format=concept.primary_format,
+                    creative_status=CreativeStatus.EXPLORING.value, score=total, content=content,
+                    integrity_warnings=warnings, is_ai_generated=True, model=None,
+                    prompt_name=IDEATION_AGENT.name, prompt_version=IDEATION_AGENT.version)
+        s.add(idea)
+        s.flush()
+        for cid in sorted({cid for el in content["story_elements"] for cid in el["claim_ids"]}):
+            s.add(IdeaClaim(idea_id=idea.id, claim_id=cid, relationship_type="referenced"))
+        audit.record(s, "idea.generated", "idea", idea.id,
+                     {"research_session_id": research_session_id, "score": total, "warnings": len(warnings),
+                      "agent_run_id": run_id})
+        return idea.id
 
 
 def _evaluate(el: dict, statuses: dict[int, EligibleClaim]) -> ElementView:

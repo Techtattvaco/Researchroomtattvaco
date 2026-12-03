@@ -128,6 +128,7 @@ def resolve_oidc_actor(email: str | None, name: str | None = None) -> Actor:
 # --- Administration (admins assign roles) -----------------------------------------------------
 
 
+@requires("users.manage")
 def list_users() -> list[UserItem]:
     with session_scope() as s:
         return [_item(u) for u in s.scalars(select(User).order_by(User.is_active.desc(), User.email))]
