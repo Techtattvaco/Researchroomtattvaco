@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 import threading
 import time
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ from agents import runtime
 from agents.scout import run_scout, start_research
 from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
+from api.discovery import router as discovery_router
 from api.documents import router as documents_router
 from integrations.file_store import FileStoreError
 from config import get_settings
@@ -68,11 +70,27 @@ def _sse(event: str, data) -> str:
     return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data))}\n\n"
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """Start this process's background worker (Phase 4): it picks up queued agent runs and
+    scheduled jobs, and recovers work cut off by a restart. Off when WORKER_ENABLED=false."""
+    from agents import jobs
+
+    worker = jobs.dispatcher() if get_settings().worker_enabled else None
+    if worker:
+        worker.start_poller()
+    try:
+        yield
+    finally:
+        if worker:
+            worker.stop_poller()
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     # Interactive docs are for development; production doesn't advertise its endpoints.
     docs = settings.app_env != "production"
-    app = FastAPI(title="Research Room API", version=API_VERSION,
+    app = FastAPI(title="Research Room API", version=API_VERSION, lifespan=_lifespan,
                   docs_url=f"{PREFIX}/docs" if docs else None, redoc_url=None,
                   openapi_url=f"{PREFIX}/openapi.json" if docs else None)
     if settings.api_cors_origins:
@@ -81,6 +99,7 @@ def create_app() -> FastAPI:
     _register_errors(app)
     _register_routes(app)
     app.include_router(documents_router)  # Phase 3: documents, evidence, Reader/Analyst, review inbox
+    app.include_router(discovery_router)  # Phase 4: Discovery Feed and the nightly trigger
     return app
 
 

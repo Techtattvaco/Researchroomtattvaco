@@ -102,6 +102,8 @@ class ScriptedModel:
             calls = self._reader(outputs)
         elif "list_evidence" in names:
             calls = self._analyst(outputs)
+        elif "search_recent" in names:
+            calls = self._discovery(input_items, outputs)
         else:
             calls = self._scout(len(outputs))
         items = tuple({"type": "function_call", "call_id": c.call_id, "name": c.name, "arguments": c.arguments}
@@ -111,6 +113,22 @@ class ScriptedModel:
     @staticmethod
     def _finish(input_items) -> ToolCall:
         return ToolCall("f0", "finish", json.dumps({"summary": "Done.", "queries_tried": [], "gaps": []}))
+
+    @staticmethod
+    def _discovery(input_items, outputs) -> list[ToolCall]:
+        """Search, then propose one new source (for the first listed session) and one subject idea."""
+        if not outputs:
+            return [ToolCall("d1", "search_recent", json.dumps({"query": "monsoon pepper trade"}))]
+        if len(outputs) == 1:
+            session = int(re.search(r"session_id (\d+)", input_items[0]["content"]).group(1))
+            return [ToolCall("d2", "propose_source", json.dumps({"source_id": "W1", "session_id": session,
+                                                                 "reason": "A recent study of the pepper trade."})),
+                    ToolCall("d3", "propose_subject", json.dumps({
+                        "title": "Reading the Monsoon Winds",
+                        "logline": "How Malabar pilots timed their voyages to the monsoon, told through new research.",
+                        "source_ids": ["W1", "W2"], "reason": "Vivid characters and a clear seasonal clock."}))]
+        return [ToolCall("d4", "finish", json.dumps({"summary": "Proposed one new source and one subject idea.",
+                                                     "queries_tried": ["monsoon pepper trade"], "gaps": []}))]
 
     @staticmethod
     def _reader(outputs) -> list[ToolCall]:
@@ -174,7 +192,7 @@ def _catalogue():
     class Catalogue:
         key, name, capabilities = "openalex", "Fake catalogue", frozenset({"search"})
 
-        def search(self, query, limit=10):
+        def search(self, query, limit=10, published_since=None):
             return SearchResponse(query=query, results=works[:limit], total_count=len(works))
 
     return Catalogue()

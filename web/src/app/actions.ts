@@ -80,3 +80,21 @@ export async function startAnalyst(sessionId: number): Promise<{ runId?: number;
   const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/analyst`);
   return res.ok ? { runId: res.data.run.id } : { error: res.error.message };
 }
+
+export async function startDiscovery(): Promise<{ runId?: number; error?: string }> {
+  const res = await apiPost<{ run: RunView }>("/discovery/run");
+  return res.ok ? { runId: res.data.run.id } : { error: res.error.message };
+}
+
+export async function decideDiscovery(
+  itemId: number,
+  decision: "approve" | "reject",
+  researchSessionId: number | null = null,
+): Promise<ActionState> {
+  if (decision !== "approve" && decision !== "reject") return { error: "Invalid decision." };
+  const body = decision === "approve" && researchSessionId !== null ? { research_session_id: id(researchSessionId) } : {};
+  const res = await apiPost(`/discovery/${id(itemId)}/${decision}`, body);
+  if (!res.ok) return { error: res.error.message };
+  refresh();
+  return null;
+}

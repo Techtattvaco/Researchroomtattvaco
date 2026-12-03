@@ -23,6 +23,7 @@ function navItems(me?: Me): NavItem[] {
   const items: NavItem[] = [{ href: "/", label: "Research" }];
   if (me?.permissions.includes("research.write")) items.push({ href: "/research/new", label: "New session" });
   if (me) items.push({ href: "/review", label: "Review" });
+  if (me) items.push({ href: "/discovery", label: "Discovery" });
   if (CLASSIC_APP_URL) items.push({ href: CLASSIC_APP_URL, label: "Evidence, library & admin", external: true });
   return items;
 }

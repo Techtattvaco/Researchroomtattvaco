@@ -2,6 +2,19 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.15.0-dev] — 2026-12-03 — AI-native Phase 4: background worker and nightly Discovery
+
+Details, live check and release steps: `docs/AI_NATIVE_PHASE_4.md`.
+
+### Added
+- **Durable background work:** agent runs are jobs in a new `jobs` table, run by a worker inside the API, so they survive restarts and redeploys. A run cut off before it started is queued again; one cut off part-way is marked failed with a clear message. Jobs run as their person, with the role read again when they run. `execute_in_background` keeps its signature but now needs plain-JSON inputs, and its `prepare=` argument is gone (use a job handler).
+- **Nightly Discovery agent:** proposes newly published sources for active research and subject ideas backed by works it found, as unreviewed candidates in the Discovery Feed. Only works returned by its own searches can be proposed; retracted and already-known works are refused; nightly limits apply.
+- **Discovery Feed in the web app** (`/discovery`): editors approve or reject candidates, can add an approved source straight to a session, and can run Discovery now with the live timeline.
+- **Nightly trigger:** `POST /api/v1/schedules/discovery`, protected by `CRON_SECRET` and run once per date, called by the GitHub Actions workflow `nightly-discovery.yml` (02:00 IST).
+- **Migration 0013:** the `jobs` table (row-level security on PostgreSQL) and new nullable columns on `discovery_items`. Additive, so apply it before merging.
+- **New settings:** `WORKER_ENABLED`, `WORKER_CONCURRENCY`, `CRON_SECRET`, `DISCOVERY_RUN_AS`.
+- **Tests:** 27 new Python tests and 2 browser journeys. Python suite: 559 passed. Browser tests: 11 passed.
+
 ## [Unreleased]
 
 ### Fixed

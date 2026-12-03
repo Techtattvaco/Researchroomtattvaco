@@ -71,7 +71,27 @@ Supabase → Authentication → URL Configuration:
 Without this, Google sign-in on the deployed app returns to localhost or is refused.
 Nothing changes in Google Cloud: Google only ever redirects to Supabase's callback.
 
-## 4. Check
+## 4. Nightly Discovery (Phase 4)
+
+The Discovery agent runs once a night inside the API. A GitHub Actions schedule
+(`.github/workflows/nightly-discovery.yml`, 02:00 IST) wakes the free Render service and asks it to
+start the run. One secret ties the two together:
+
+1. Make a long random value, e.g. `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+2. **Render** → the API service → Environment: add `CRON_SECRET` with that value. Optionally set
+   `DISCOVERY_RUN_AS` to the email of the editor or owner whose account Discovery should act as
+   (default: the earliest active owner).
+3. **GitHub** → the repository → Settings → Secrets and variables → Actions → New repository secret:
+   - `CRON_SECRET`: the same value.
+   - `RESEARCH_ROOM_API_URL`: `https://<service>.onrender.com`.
+4. Test it: GitHub → Actions → Nightly Discovery → Run workflow. The log should end with
+   `HTTP 202` (queued) or `HTTP 200` (already queued today). Candidates appear on the web app's
+   Discovery page a few minutes later.
+
+Scheduled workflows run only from the default branch (`main`), and GitHub may delay them by
+several minutes at busy times.
+
+## 5. Check
 
 1. Open the Vercel address, sign in with Google, open a research session.
 2. Run the Scout: steps should appear live. Approve a proposal; it appears under Sources.

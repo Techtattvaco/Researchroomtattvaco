@@ -1,0 +1,41 @@
+# Nightly Discovery (AI-native Phase 4): wakes the API on Render's free plan and queues tonight's
+# Discovery run. The run itself happens inside the API (it is idempotent per date, so a retry or
+# a manual run on the same day doesn't start a second one).
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   RESEARCH_ROOM_API_URL  e.g. https://research-room-api.onrender.com
+#   CRON_SECRET            the same value as CRON_SECRET on the Render service
+name: Nightly Discovery
+
+on:
+  schedule:
+    - cron: "30 20 * * *"  # 20:30 UTC = 02:00 IST
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake the API and queue tonight's Discovery run
+        env:
+          API_URL: ${{ secrets.RESEARCH_ROOM_API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set the RESEARCH_ROOM_API_URL and CRON_SECRET repository secrets."; exit 1
+          fi
+          for attempt in 1 2 3 4 5; do
+            # The first request may wait 30-60 s while the free service wakes up.
+            code=$(curl -sS -o response.json -w '%{http_code}' --max-time 120 -X POST \
+                   -H "X-Cron-Secret: $CRON_SECRET" "${API_URL%/}/api/v1/schedules/discovery") || code=000
+            echo "Attempt $attempt: HTTP $code $(cat response.json 2>/dev/null)"
+            case "$code" in
+              200|202) exit 0 ;;
+              403|503) echo "::error::Refused ($code): check CRON_SECRET here and on Render."; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::The API did not respond."; exit 1

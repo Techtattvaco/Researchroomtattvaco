@@ -23,7 +23,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,7 +32,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
-from core.access import acting_as, current_actor, requires
+from core.access import current_actor, requires
 from core.database import session_scope
 from core.enums import AgentRunStatus, AgentStepKind
 from core.exceptions import AIError, ResearchRoomError
@@ -90,12 +89,21 @@ class Tool:
         return ToolSpec(self.name, self.description, strict_schema(self.args_model))
 
 
+_AGENTS: dict[str, "AgentDefinition"] = {}
+
+
 @dataclass(frozen=True)
 class AgentDefinition:
     name: str
     template: PromptTemplate          # instructions + goal template; output_schema = finish report
     tools: tuple[Tool, ...]
     limits: Limits = Limits()
+
+    def __post_init__(self) -> None:
+        # Background jobs refer to agents by name, so a queued run can be rebuilt after a restart.
+        # The first definition of a name wins: a later one with the same name (e.g. a test's
+        # variant) must never replace the agent that queued runs expect.
+        _AGENTS.setdefault(self.name, self)
 
     def tool_specs(self) -> list[ToolSpec]:
         finish = ToolSpec(FINISH_TOOL, "End the run with your final report. Call this exactly once, last.",
@@ -309,7 +317,7 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
                     # The model's summary is narrative; record what actually happened beside it
                     # (a live run once claimed four proposals when three were recorded).
                     record(AgentStepKind.FINISH, tool=FINISH_TOOL,
-                           data={"report": data, "recorded": {"proposals": _proposal_count(run_id)}})
+                           data={"report": data, "recorded": _recorded(run_id)})
                     return finish(AgentRunStatus.COMPLETED, summary=data.get("summary"), report=data)
 
                 # Only tools offered this turn may run (on the final turn, that is just `finish`).
@@ -329,9 +337,6 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
         return finish(AgentRunStatus.FAILED, error="The agent hit an internal error and was stopped.")
 
 
-Prepare = Callable[[], tuple[dict[str, str], dict[str, Any]]]
-
-
 @requires("research.write")
 def record_note(run_id: int, message: str, **data: Any) -> None:
     """Add a note to a run's timeline (e.g. preparation before the agent loop starts)."""
@@ -345,40 +350,45 @@ def record_note(run_id: int, message: str, **data: Any) -> None:
 
 
 @requires("research.write")
-def execute_in_background(agent: AgentDefinition, run_id: int, *, variables: dict[str, str] | None = None,
-                          prepare: Prepare | None = None, llm: LLMService | None = None,
-                          scratch: dict[str, Any] | None = None) -> threading.Thread:
-    """Start ``execute_run`` on a background thread, as the current person, and return at once.
+def execute_in_background(agent: AgentDefinition, run_id: int, *, variables: dict[str, str],
+                          scratch: dict[str, Any] | None = None, llm: LLMService | None = None) -> int:
+    """Queue ``execute_run`` as a durable background job, acting as the current person, and
+    return the job id at once. The run starts immediately when the worker has a free slot.
 
-    ``prepare`` (optional) runs first on that thread and returns ``(variables, scratch)``: slow
-    set-up such as drafting a plan, shown on the timeline through ``record_note``.
-
-    Follow progress with ``get_run`` (the timeline is written step by step). The thread is
-    in-process: a server restart cuts the run off, and ``count_active_runs`` then treats it as
-    stale. Phase 4 moves runs to a durable worker.
+    The job stores the agent's name, ``variables`` and ``scratch``, so it can be rebuilt after a
+    restart. Both must therefore be plain JSON (strings, numbers, lists, dicts). For set-up that
+    must happen when the run starts, register a handler in ``agents.jobs`` instead.
+    Follow progress with ``get_run``; the timeline is written step by step.
     """
-    if (variables is None) == (prepare is None):
-        raise ValueError("Pass exactly one of variables or prepare.")
-    actor = current_actor()
+    from agents import jobs
 
-    def work() -> None:
-        with acting_as(actor):
-            try:
-                inputs, memory = prepare() if prepare else (variables, scratch)
-                execute_run(agent, run_id, variables=inputs, llm=llm, scratch=memory)
-            except Exception as exc:  # execute_run handles errors inside the loop; this is set-up
-                log.exception("agent run %s could not start", run_id)
-                with session_scope() as s:
-                    r = s.get(AgentRun, run_id)
-                    if r is not None and r.status in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value,
-                                                      AgentRunStatus.STOP_REQUESTED.value):
-                        r.status, r.finished_at = AgentRunStatus.FAILED.value, _now()
-                        r.error = ((isinstance(exc, ResearchRoomError) and getattr(exc, "user_message", None))
-                                   or "The agent could not start.")
+    try:
+        params = json.loads(json.dumps({"agent": agent.name, "variables": variables, "scratch": scratch or {}}))
+    except TypeError as exc:
+        raise TypeError(f"{agent.name}: variables and scratch must be plain JSON to run in the background ({exc}).") \
+            from None
+    if params["variables"] != variables or params["scratch"] != (scratch or {}):  # tuples and sets don't survive
+        raise TypeError(f"{agent.name}: variables and scratch must be plain JSON (no tuples or sets).")
+    return jobs.enqueue(AGENT_JOB, params=params, run_id=run_id, llm=llm)
 
-    thread = threading.Thread(target=work, name=f"agent-run-{run_id}", daemon=True)
-    thread.start()
-    return thread
+
+AGENT_JOB = "agent"
+
+
+def agent_named(name: str) -> AgentDefinition:
+    if name not in _AGENTS:
+        from agents import jobs
+
+        jobs._load_handlers()
+    if name not in _AGENTS:
+        raise ResearchRoomError(f"Unknown agent {name!r}.")
+    return _AGENTS[name]
+
+
+def _run_agent_job(ctx) -> None:
+    agent = agent_named(ctx.params["agent"])
+    execute_run(agent, ctx.run_id, variables=ctx.params["variables"], scratch=ctx.params.get("scratch") or {},
+                llm=ctx.llm)
 
 
 def _run_tool(tool: Tool | None, name: str, arguments: str, ctx: RunContext) -> dict | list:
@@ -408,6 +418,18 @@ def _near_limits(limits: Limits, steps: int, tokens: int, started: float) -> boo
     return (limits.max_steps - steps <= WRAP_UP_STEPS_LEFT
             or tokens >= limits.max_tokens * WRAP_UP_FRACTION
             or time.monotonic() - started >= limits.max_seconds * WRAP_UP_FRACTION)
+
+
+def _recorded(run_id: int) -> dict:
+    """What the run actually saved, stored beside the model's own summary."""
+    from core.models import DiscoveryItem
+
+    recorded = {"proposals": _proposal_count(run_id)}
+    with session_scope() as s:
+        candidates = s.scalar(select(func.count()).select_from(DiscoveryItem).where(DiscoveryItem.run_id == run_id))
+    if candidates:
+        recorded["candidates"] = candidates
+    return recorded
 
 
 def _proposal_count(run_id: int) -> int:
@@ -530,3 +552,12 @@ def count_active_runs(user_id: int | None) -> int:
             AgentRun.created_by.is_(None) if user_id is None else AgentRun.created_by == user_id,
             AgentRun.status.in_([AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value]),
             AgentRun.created_at >= _now() - STALE_AFTER)) or 0
+
+
+def _register_agent_job() -> None:
+    from agents import jobs
+
+    jobs.handler(AGENT_JOB)(_run_agent_job)
+
+
+_register_agent_job()

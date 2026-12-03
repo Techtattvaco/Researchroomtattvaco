@@ -87,6 +87,16 @@ class Settings:
     file_storage: str = "local"
     supabase_secret_key: str | None = None  # server-side only; never sent to a browser
     supabase_storage_bucket: str = "documents"
+    # Background work (Phase 4): agent runs and scheduled jobs are queued in the database and
+    # run by a worker inside the API process. The poller (which picks up queued, scheduled and
+    # orphaned work) is off in tests, which drain the queue themselves.
+    worker_enabled: bool = True
+    worker_concurrency: int = 2  # jobs at once; the AI provider's per-minute limit is the real cap
+    # Shared secret for the nightly trigger (POST /api/v1/schedules/discovery). Unset: refused.
+    cron_secret: str | None = None
+    # The account the nightly Discovery agent acts as (it needs the editor role or higher).
+    # Unset: the earliest active owner.
+    discovery_run_as: str | None = None
 
     @property
     def documents_dir(self) -> Path:
@@ -233,6 +243,11 @@ def load_settings(env_file: Path | None = None) -> Settings:
         file_storage=file_storage,
         supabase_secret_key=_env("SUPABASE_SECRET_KEY"),
         supabase_storage_bucket=_env("SUPABASE_STORAGE_BUCKET") or "documents",
+        worker_enabled=(_env("WORKER_ENABLED") or ("false" if app_env == "test" else "true")).lower()
+        in ("1", "true", "yes", "on"),
+        worker_concurrency=_number("WORKER_CONCURRENCY", int, 2, minimum=1),
+        cron_secret=_env("CRON_SECRET"),
+        discovery_run_as=(_env("DISCOVERY_RUN_AS") or "").lower() or None,
     )
 
 

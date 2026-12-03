@@ -34,8 +34,12 @@ def get_provider(key: str = "openalex") -> SourceProvider:
 
 
 @requires("research.write")
-def search(query: str, provider: SourceProvider | None = None, limit: int = 10) -> SearchResponse:
-    return (provider or get_provider()).search(query, limit=limit)
+def search(query: str, provider: SourceProvider | None = None, limit: int = 10,
+           published_since: date | None = None) -> SearchResponse:
+    """Catalogue search. ``published_since`` limits results to works published on or after
+    that date (used by the nightly Discovery agent)."""
+    kwargs = {"published_since": published_since} if published_since else {}
+    return (provider or get_provider()).search(query, limit=limit, **kwargs)
 
 
 @dataclass(frozen=True)

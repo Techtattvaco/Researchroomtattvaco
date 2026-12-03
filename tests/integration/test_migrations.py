@@ -14,7 +14,7 @@ EXPECTED_TABLES = {
     "documents", "document_chunks", "claims", "evidence", "claim_evidence",
     "citations", "dossiers", "ideas", "idea_claims", "discovery_items",
     "source_registry_entries", "audit_logs", "ai_usage_logs", "research_plans", "session_sources",
-    "agent_runs", "agent_steps", "agent_proposals", "copilot_messages",
+    "agent_runs", "agent_steps", "agent_proposals", "copilot_messages", "jobs",
 }
 
 

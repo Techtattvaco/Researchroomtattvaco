@@ -274,3 +274,44 @@ export async function apiDownload(path: string): Promise<Response | ApiError> {
     return UNREACHABLE;
   }
 }
+
+// --- Discovery Feed (Phase 4) ---
+
+export type DiscoveryWork = {
+  provider: string;
+  external_id: string;
+  title: string;
+  authors: string[];
+  publication_year: number | null;
+  publication_date: string | null;
+  venue: string | null;
+  doi: string | null;
+  landing_url: string | null;
+  open_access_url: string | null;
+  abstract_preview: string | null;
+  is_retracted: boolean;
+  query: string;
+};
+
+export type DiscoveryItem = {
+  id: number;
+  kind: "source" | "subject" | null;
+  status: "candidate" | "under_review" | "approved" | "rejected" | "archived";
+  title: string;
+  summary: string | null;
+  rationale: string | null;
+  works: DiscoveryWork[];
+  research_session_id: number | null;
+  session_title: string | null;
+  run_id: number | null;
+  review_note: string | null;
+  result_ref: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+export type DiscoveryFeed = {
+  items: DiscoveryItem[];
+  counts: Record<string, number>;
+  last_run: { id: number; status: string; summary: string | null; error: string | null; created_at: string; finished_at: string | null } | null;
+};
