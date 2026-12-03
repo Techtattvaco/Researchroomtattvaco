@@ -1,11 +1,11 @@
-"""HTTP API for the pages moved from Streamlit and the Phase 5 agents (AI-native Phase 5).
+"""HTTP API for the workspace pages and the Phase 5 agents (AI-native Phase 5).
 
 Writer and Ideation runs; the dossier; the Idea Lab; projects; team and access; the audit
 trail; administration; the dashboard; and the knowledge library. Registered by
 ``api.main.create_app``; errors map to statuses there.
 
 Every endpoint runs as the signed-in person (``acting_as``), so the service-layer permission
-checks apply exactly as in the Streamlit app. Nothing here decides permissions itself.
+checks apply. Nothing here decides permissions itself.
 """
 
 from __future__ import annotations

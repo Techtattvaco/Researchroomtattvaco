@@ -2,7 +2,9 @@
 
 A task is complete only when its acceptance criteria are met and the relevant tests pass.
 
-Status values: **Complete**, **In progress**, **Not started**, **Blocked**
+Status values: **Complete**, **Partial**, **In progress**, **Not started**, **Blocked**
+
+> Milestones 1–10 were built as a Streamlit app, which was retired in 0.18.0 (git tag `streamlit-final`). Where a row below cites a Streamlit page test (`test_app_smoke.py`, `test_*_ui.py`, `test_components.py`, `test_status.py`, `test_demo.py`), that test was removed with the app; the same rules are now covered by the service and API tests and the browser tests in `web/e2e/`. The AI-native rebuild is tracked in its own section below.
 
 ## Milestone 1 — Foundation
 
@@ -153,7 +155,22 @@ Status values: **Complete**, **In progress**, **Not started**, **Blocked**
 | M10-10 | Dependency lock (CF-06) | Medium | Complete | `requirements.lock` with the tested versions | — |
 | M10-11 | Documentation | Medium | Complete | CHANGELOG, tracker, review, README | — |
 
-## Upcoming milestones
+## AI-native rebuild (phases 0–6)
+
+Plan: the same rules, a new web app, and AI agents that propose while people decide. Each phase has its own report in `docs/AI_NATIVE_PHASE_<n>.md`.
+
+| Phase | Scope | Status | Verified by |
+|---|---|---|---|
+| 0 | HTTP API (`/api/v1`), agent runtime with limits in code, Scout agent, proposals that only a person can approve | Complete | `test_api.py`, `test_agents.py` |
+| 1 | Next.js web app, Supabase (Google) sign-in, live agent progress, one-click Run research; Vercel and Render deployment | Complete, live | `web/e2e/studio.spec.ts`; live API health |
+| 2 | Copilot: cited answers about a session, checked against recorded material before they are shown | Complete, live | `web/e2e/copilot.spec.ts`, `test_copilot.py` |
+| 3 | Documents in the web app; Reader (quotes passages) and Analyst (proposes claims and contradictions) agents; Supabase Storage option | Complete, live | `web/e2e/evidence.spec.ts`, `test_reader.py`, `test_analyst.py`, `test_api_documents.py`, `test_file_store.py` |
+| 4 | Durable background worker and nightly Discovery agent | Complete, live | `web/e2e/discovery.spec.ts`, `test_discovery.py`, `test_jobs.py` |
+| 5 | Writer and Ideation agents; every Streamlit page moved to the web app | Complete, live | `web/e2e/workspace.spec.ts`, `web/e2e/evidence-manage.spec.ts`, `test_writer.py`, `test_ideation.py`, `test_api_workspace.py`, `test_api_evidence.py` |
+| 5 (step 6) | Retire Streamlit: remove the "Classic app" link and the Streamlit code; switch off Streamlit Community Cloud | Complete in code (0.18.0); switching off the Streamlit Cloud app is an owner action | Full suite passes without Streamlit installed |
+| 6 | Search by meaning (pgvector), agent quality tracking, cost dashboard, CI checks on every pull request | Complete, live (search by meaning needs `EMBEDDINGS_PROVIDER=supabase` to switch on) | `web/e2e/insights.spec.ts`, `test_search_meaning.py` |
+
+## Original milestones
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -163,7 +180,7 @@ Status values: **Complete**, **In progress**, **Not started**, **Blocked**
 | 5 | Evidence Centre and Markdown dossier v1 | Complete, verified live |
 | 6 | Document intelligence | Complete, verified in browser |
 | 7 | Knowledge Library | Complete |
-| 8 | Creative intelligence: scoring, ideation, fact and speculation labels | Not started |
+| 8 | Creative intelligence: scoring, ideation, fact and speculation labels | Complete (M8-01 to M8-09); the Ideation agent was added in AI-native Phase 5 |
 | 9 | Projects and collaboration | Complete, except per-research privacy (CF-15) and real-provider sign-in check |
 | 10 | Production readiness | Complete (release candidate 0.10.0) |
 
@@ -193,10 +210,13 @@ Status values: **Complete**, **In progress**, **Not started**, **Blocked**
 | Item | Status |
 |---|---|
 | All ten milestones complete | Done |
+| AI-native phases 0–6 merged and deployed | Done, 2026-12-03 |
+| Switch off the Streamlit Community Cloud app | **Open:** owner action |
+| Vercel: set `NEXT_PUBLIC_API_URL`; Render: set `API_CORS_ORIGINS` to the Vercel address; Supabase: add the Vercel address to the Auth URL configuration | **Open:** owner action |
 | Production database (Supabase PostgreSQL 17) set up and data migrated | Done, 2026-12-01 |
 | Full suite on SQLite and PostgreSQL | Done |
 | Security review | Done (`docs/SECURITY_REVIEW.md`) |
 | Verify OIDC sign-in with the team's identity provider (CF-16) | Done: Google, 2026-12-01 |
 | Rotate the Groq API key shared during development | **Open:** owner action |
-| Set `AI_DAILY_TOKEN_LIMIT` in production | **Open:** deployment configuration |
-| First commit to version control | **Open:** git identity not configured |
+| Set `AI_DAILY_TOKEN_LIMIT` in production | Done: 2,000,000 tokens a day in `render.yaml` |
+| First commit to version control | Done |

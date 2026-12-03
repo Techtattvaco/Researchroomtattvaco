@@ -2,7 +2,7 @@
 (AI-native Phase 3). Registered by ``api.main.create_app``; errors map to statuses there.
 
 Every endpoint runs as the signed-in person (``acting_as``), so the service-layer permission
-checks apply exactly as in the Streamlit app.
+checks apply.
 """
 
 from __future__ import annotations

@@ -34,7 +34,7 @@ def get_engine(database_url: str | None = None) -> Engine:
     url = database_url or get_settings().database_url
     connect_args: dict = {}
     if url.startswith("sqlite"):
-        # Streamlit serves sessions from multiple threads.
+        # The API serves requests (and the worker runs jobs) on several threads.
         connect_args["check_same_thread"] = False
         if url.startswith("sqlite:///") and url != "sqlite:///:memory:":
             db_dir = Path(url[len("sqlite:///"):]).parent

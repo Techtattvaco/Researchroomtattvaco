@@ -4,7 +4,7 @@
 
 An AI-assisted cultural research and story-discovery workspace for film, television, OTT and documentary teams. It is built around one principle: **never confuse a compelling story with a verified historical fact.**
 
-**Status:** release candidate **0.10.0**. All ten planned milestones are complete. Before calling it 1.0, two things remain: verify sign-in with your real identity provider, and rotate the development AI key. See [docs/TASK_TRACKER.md](docs/TASK_TRACKER.md).
+**Status:** AI-native rebuild complete (0.18.0-dev). The app is a Next.js web app (`web/`) on Vercel, backed by a FastAPI service (`api/`) on Render and a Supabase PostgreSQL database. AI agents propose sources, evidence, claims, dossier text and ideas; a person approves each one. The original Streamlit app was retired in 0.18.0; its last version is the git tag `streamlit-final`. See [docs/TASK_TRACKER.md](docs/TASK_TRACKER.md).
 
 What it does:
 
@@ -15,11 +15,7 @@ What it does:
 5. **Knowledge Library.** Search everything recorded and compare dossier versions.
 6. **Team & access.** Admins assign roles, which are enforced in the service layer, and an audit trail records who did what.
 
-It runs on SQLite for development and PostgreSQL in production; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-### Design preview
-
-In development, the sidebar has a **Show sample content** toggle. It adds placeholder items to each page so you can review layouts on an empty database. Every placeholder is stamped SAMPLE, and a banner explains them. They are never stored, never counted, and make no factual claims. The toggle does not exist when `APP_ENV=production`.
+It runs on SQLite for development and PostgreSQL in production. Hosting: [docs/DEPLOY_WEB_AND_API.md](docs/DEPLOY_WEB_AND_API.md); self-hosting and operations: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Quick start
 
@@ -32,18 +28,22 @@ pip install -r requirements.txt
 
 cp .env.example .env          # optional; defaults work for local development
 alembic upgrade head          # create / update the database schema
-streamlit run app.py
+uvicorn api.main:create_app --factory --port 8000    # the API
+
+# In a second terminal: the web app (needs Node.js 20+). See web/.env.example.
+cd web && npm ci && cp .env.example .env.local && npm run dev
 ```
 
-Open http://localhost:8501.
+Open http://localhost:3000. Sign-in uses Supabase Auth, so the web app needs a Supabase project's URL and publishable key in `web/.env.local`.
 
 ## Running tests
 
 ```bash
-python -m pyflakes app.py config.py app_pages core integrations ops prompts repositories schemas services ui
+python -m pyflakes agents api config.py core integrations ops prompts repositories schemas services
 pytest                          # default suite: offline, no external calls (SQLite)
 RR_TEST_POSTGRES_URL=postgresql+psycopg://user:pw@localhost:5432/research_room_test pytest   # same suite on PostgreSQL (name must end in _test; it is wiped)
-pytest -m live tests/evaluation # live AI evaluation (uses your configured provider)
+pytest -m live tests/evaluation # live AI evaluation (uses your configured provider; costs money)
+cd web && npm run lint && npx tsc --noEmit && npx playwright test   # web checks and browser tests (scripted model, offline)
 ```
 
 Each test runs against its own temporary SQLite database. Your `.env` file and local data are never touched.
@@ -64,14 +64,14 @@ All configuration comes from environment variables, or from a local `.env` file.
 | `AI_TIMEOUT_SECONDS` | `60` | Per-request timeout. |
 | `AI_MAX_RETRIES` | `2` | Automatic retries with backoff for connection errors, timeouts, 429 and 5xx. |
 | `AI_INPUT_COST_PER_MILLION` / `AI_OUTPUT_COST_PER_MILLION` | — | USD per million tokens for the chosen model. When unset, cost is logged as unknown. |
-| `MAX_UPLOAD_MB` | `25` | Maximum PDF/DOCX upload. Keep at or below `server.maxUploadSize` in `.streamlit/config.toml`. Files are stored privately under `STORAGE_DIR/documents/`. |
+| `MAX_UPLOAD_MB` | `25` | Maximum PDF/DOCX upload. Files are stored privately under `STORAGE_DIR/documents/`, or in a private Supabase Storage bucket with `FILE_STORAGE=supabase`. |
 | `OPENALEX_API_KEY` | — | Optional. Without it, OpenAlex allows a shared $0.10/day budget per network (about 100 searches); a free key raises this to $1/day. |
 
 API keys are never displayed or logged. There is no default model in code.
 
 ## Access control
 
-Admins add people by email and assign a role under **System → Team & access**. Signing in only proves who someone is; access is never granted automatically.
+Admins add people by email and assign a role on the **Team** page. Signing in only proves who someone is; access is never granted automatically.
 
 | Role | Can |
 |---|---|
@@ -85,30 +85,15 @@ Roles are enforced in the service layer, not only in the interface. Further safe
 - The last owner can't be removed.
 - Nobody can lower their own role or deactivate their own account.
 
-**Development** (`AUTH_MODE=local`) uses a single local owner identity, labelled in the sidebar.
+**Development** (`AUTH_MODE=local`) uses a single local owner identity. Production refuses it.
 
-**Real sign-in** (`AUTH_MODE=oidc`, required in production) uses Streamlit's built-in OpenID Connect sign-in:
-
-1. Register an app with your identity provider (Google, Microsoft Entra ID, Okta and so on). Use the redirect URI `https://<your-host>/oauth2callback`.
-2. Install Authlib: `pip install "Authlib>=1.3.2"`.
-3. Create `.streamlit/secrets.toml`. It is git-ignored; never commit it.
-
-   ```toml
-   [auth]
-   redirect_uri = "http://localhost:8501/oauth2callback"
-   cookie_secret = "<long random string>"
-   client_id = "<from your provider>"
-   client_secret = "<from your provider>"
-   server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-   ```
-
-4. Set `AUTH_MODE=oidc`, and set `BOOTSTRAP_ADMIN_EMAIL` to your own email. The first sign-in with that email becomes the owner; after that, add everyone else from *Team & access*.
+**Real sign-in** (`AUTH_MODE=oidc`, required in production): people sign in to the web app with Google through Supabase Auth. The API checks each request's Supabase token against the project's signing keys (`SUPABASE_URL`), then looks the email up in Research Room's own users table. Only sign-in methods in `SUPABASE_AUTH_PROVIDERS` are trusted (default: Google). Set `BOOTSTRAP_ADMIN_EMAIL` to your own email: the first sign-in with it becomes the owner, and you add everyone else from the Team page. Set-up steps: [docs/DEPLOY_WEB_AND_API.md](docs/DEPLOY_WEB_AND_API.md).
 
 ## AI integration
 
 All AI calls go through `services/llm_service.py`. It renders a versioned prompt from `prompts/`, calls the provider through `integrations/`, validates structured output, and logs the call to `ai_usage_logs`.
 
-To check your setup, open **Settings → Test connection**.
+To check your setup, use the connection test on the **Admin** page. Agents (`agents/`) run through the same service, with their step, token, time, search and proposal limits set in code.
 
 **Changing a prompt:** edit the template, bump its `version`, then run `python -m prompts.lock`. The test suite fails if a prompt changes without a version bump.
 
@@ -137,29 +122,32 @@ Always review an autogenerated migration before committing it. The test `test_mo
 ## Project structure
 
 ```text
-app.py                 Streamlit entry point and navigation
+web/                   Next.js web app (read web/AGENTS.md before changing it)
+api/                   FastAPI HTTP API (/api/v1) used by the web app
+agents/                Agent runtime, background worker and the agents (Scout, Reader, Analyst, Writer, …)
 config.py              Settings loaded from the environment
-app_pages/             One file per page; UI only, no queries or business logic
-ui/                    Theme, components, status labels, guards, design-preview samples
-services/              Application logic called by pages (incl. llm_service)
+services/              Application logic and permission checks (incl. llm_service, proposal_service)
 integrations/          External providers (OpenAI) behind provider-neutral interfaces
 prompts/               Versioned prompt templates and their lock file
-schemas/               View models passed from services to pages
+schemas/               Inputs and view models passed to and from services
 repositories/          Database queries
 core/                  Database engine, ORM models, enums, exceptions, security
 migrations/            Alembic environment and versioned migrations
 tests/unit/            Fast tests with no database
-tests/integration/     Database, migration, service and Streamlit page tests
+tests/integration/     Database, migration, service, agent and API tests
+tests/e2e/             The scripted backend the browser tests run against (web/e2e/ holds the tests)
 docs/                  Task tracker and milestone reviews
 storage/               Local data (git-ignored)
 ```
 
-Dependencies flow one way: `app_pages → services → repositories → core`.
+Dependencies flow one way: `web → api → services → repositories → core`.
 
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/TASK_TRACKER.md](docs/TASK_TRACKER.md)
+- [docs/AI_NATIVE_PHASE_0.md](docs/AI_NATIVE_PHASE_0.md) to [docs/AI_NATIVE_PHASE_6.md](docs/AI_NATIVE_PHASE_6.md): the AI-native rebuild, phase by phase
+- [docs/DEPLOY_WEB_AND_API.md](docs/DEPLOY_WEB_AND_API.md): hosting the web app (Vercel) and API (Render)
 - [docs/reviews/milestone-01.md](docs/reviews/milestone-01.md): implementation review, spec deviations and decisions
 - [docs/reviews/milestone-02.md](docs/reviews/milestone-02.md): UI foundation review
 - [docs/reviews/milestone-03.md](docs/reviews/milestone-03.md): AI integration review, including the Groq addendum

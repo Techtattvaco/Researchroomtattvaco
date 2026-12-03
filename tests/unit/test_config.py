@@ -122,17 +122,3 @@ def test_mask_database_url_hides_password():
     masked = mask_database_url("postgresql://user:hunter2@host/db")
     assert "hunter2" not in masked
     assert "user" in masked and "host" in masked
-
-
-def test_streamlit_secrets_are_promoted_before_reading(monkeypatch):
-    """Hosted platforms supply settings as Streamlit secrets; they must reach load_settings."""
-    import config as cfg
-
-    def fake_promote():
-        import os
-        os.environ["DATABASE_URL"] = "postgresql+psycopg://u@secrets-host/db"
-        os.environ["APP_ENV"] = "development"
-
-    monkeypatch.setattr(cfg, "_load_streamlit_secrets", fake_promote)
-    monkeypatch.delenv("DATABASE_URL")
-    assert load_settings().database_url == "postgresql+psycopg://u@secrets-host/db"

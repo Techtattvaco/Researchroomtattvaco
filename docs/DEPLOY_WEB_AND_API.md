@@ -9,8 +9,8 @@ Browser ──► Vercel: web app (Seoul, icn1) ──► Render: API (Singapore
    └──── Google sign-in ──► Supabase Auth ───────────────────────────┘ (API checks tokens via JWKS)
 ```
 
-The Streamlit app keeps running on Streamlit Community Cloud from the same `main` branch and
-the same database; nothing here changes it.
+This is the whole app. The original Streamlit app was retired in 0.18.0 (git tag
+`streamlit-final`); if its Streamlit Community Cloud deployment is still running, switch it off.
 
 ## 1. API on Render
 
@@ -18,7 +18,7 @@ the same database; nothing here changes it.
 2. **New → Blueprint**, pick the repository, branch `main`. Render reads `render.yaml`.
 3. It asks for three values (copy them from your local `.env`; never commit them):
    - `SUPABASE_URL`: `https://<project-ref>.supabase.co`
-   - `DATABASE_URL`: the Supabase pooler URL (the same one the Streamlit app uses)
+   - `DATABASE_URL`: the Supabase pooler URL
    - `GROQ_API_KEY`
 4. **Apply**. When the deploy finishes, open `https://<service>.onrender.com/api/v1/health`.
    Expect `{"status":"ok","database":"ok",...}`. `needs_migration` means the database is
@@ -34,10 +34,10 @@ the same database; nothing here changes it.
    ```
 
    **Releasing a change that adds a migration: upgrade the database first, then merge.** The
-   running apps (Streamlit, API) accept a database that is *ahead* of their code: health
-   reports `"database": "ahead_of_code"` and Administration shows "Newer than this app".
-   They refuse one that is *behind* it. So upgrading first means no outage, while merging
-   first blocks the Streamlit app until the upgrade runs. This relies on migrations only
+   running API accepts a database that is *ahead* of its code: health reports
+   `"database": "ahead_of_code"`. A database *behind* the code shows `needs_migration`, and
+   anything using the new schema fails. So upgrading first means no outage, while merging
+   first breaks those features until the upgrade runs. This relies on migrations only
    adding things. A migration that drops or renames something must ship in a later release,
    after the code that stopped using it is live.
 
@@ -55,7 +55,6 @@ redeploy cuts off a run in progress; the web app then says the run was cut off.
    - `API_URL`: the Render address, e.g. `https://research-room-api.onrender.com`
    - `NEXT_PUBLIC_API_URL`: the same Render address. The browser sends document uploads straight to the
      API, because Vercel limits request bodies to 4.5 MB.
-   - Optional: `NEXT_PUBLIC_CLASSIC_APP_URL`, the Streamlit app's address, for the navigation link.
 4. **Deploy**. The functions run in Seoul (`web/vercel.json`), next to the database.
 5. On **Render**, set `API_CORS_ORIGINS` to the Vercel address (e.g. `https://<project>.vercel.app`), so
    browser uploads are allowed. Without it, uploads fail with a network error.
@@ -116,5 +115,4 @@ limits (500,000 calls a month on the free plan). Until it is set up, search matc
 
 ## Who can get in
 
-The same rule as the Streamlit app: only people an admin has added in Research Room, with
-the role stored there. Only Google sign-in is accepted (`SUPABASE_AUTH_PROVIDERS`).
+Only people an admin has added in Research Room, with the role stored there. Only Google sign-in is accepted (`SUPABASE_AUTH_PROVIDERS`).
