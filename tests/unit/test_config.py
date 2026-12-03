@@ -109,6 +109,43 @@ def test_responses_providers_keep_the_responses_api(monkeypatch):
         assert load_settings().provider.api == "responses"
 
 
+def _google_main(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "google")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-secret")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+
+
+def test_fallback_provider_reads_its_own_key_and_model(monkeypatch):
+    _google_main(monkeypatch)
+    monkeypatch.setenv("AI_FALLBACK_PROVIDER", "Groq")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-fallback-secret")
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    s = load_settings()
+    assert (s.ai_provider, s.ai_fallback_provider) == ("google", "groq")
+    assert s.ai_api_key == "gemini-test-secret" and s.ai_fallback_api_key == "gsk-fallback-secret"
+    assert s.ai_fallback_model == "openai/gpt-oss-120b" and s.fallback.label == "Groq"
+    assert s.ai_fallback_cooldown_seconds == 60.0
+    assert "gsk-fallback-secret" not in repr(s) and "gemini-test-secret" not in repr(s)
+
+
+def test_no_fallback_by_default(monkeypatch):
+    _google_main(monkeypatch)
+    s = load_settings()
+    assert s.ai_fallback_provider is None and s.fallback is None and s.ai_fallback_api_key is None
+
+
+@pytest.mark.parametrize("value, message", [
+    ("somecloud", "AI_FALLBACK_PROVIDER must be one of"),
+    ("google", "different from AI_PROVIDER"),
+    ("groq", "needs GROQ_API_KEY and GROQ_MODEL"),
+])
+def test_bad_fallback_settings_refused(monkeypatch, value, message):
+    _google_main(monkeypatch)
+    monkeypatch.setenv("AI_FALLBACK_PROVIDER", value)
+    with pytest.raises(ConfigurationError, match=message):
+        load_settings()
+
+
 def test_unknown_provider_rejected(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "somecloud")
     with pytest.raises(ConfigurationError):

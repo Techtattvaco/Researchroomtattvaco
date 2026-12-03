@@ -247,3 +247,28 @@ def test_error_messages_never_contain_the_key():
     with pytest.raises(AIAuthenticationError) as info:
         call(make_client(handler))
     assert "sk-test-secret" not in str(info.value)
+
+
+def test_tool_turn_drops_gemini_fields_from_history():
+    """A run that moved here from Google carries Gemini's thought signature; it is not sent."""
+    from integrations.llm import ToolSpec, tool_result_item, user_item
+
+    requests = []
+
+    def handler(req):
+        requests.append(json.loads(req.content))
+        return httpx.Response(200, json=response_json([], output=[
+            {"type": "function_call", "id": "fc_9", "call_id": "call_9", "name": "finish",
+             "arguments": '{"summary": "done"}', "status": "completed"}]))
+
+    signed = {"type": "function_call", "call_id": "c1", "name": "search", "arguments": "{}",
+              "extra_content": {"google": {"thought_signature": "sig"}}}
+    history = [user_item("goal"), signed, tool_result_item("c1", "r")]
+    turn = make_client(handler).generate_with_tools(
+        model="m", instructions="i", input_items=history,
+        tools=[ToolSpec("finish", "Report.", {"type": "object", "properties": {}, "required": [],
+                                              "additionalProperties": False})])
+    assert [(c.name, c.call_id) for c in turn.tool_calls] == [("finish", "call_9")]
+    sent = requests[0]["input"][1]
+    assert "extra_content" not in sent and sent["call_id"] == "c1"
+    assert "extra_content" in history[1]  # the caller's history is not modified

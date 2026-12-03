@@ -7,7 +7,9 @@ into Chat Completions messages, and returns its own tool calls as ``function_cal
 so the agent runtime and services don't change.
 
 Gemini attaches a thought signature to tool calls (``extra_content``) and requires it back
-on the next turn; it is kept on the ``function_call`` item and sent back unchanged.
+on the next turn; it is kept on the ``function_call`` item and sent back unchanged. Tool calls
+made by another provider (a run that fell back to Groq, then returned) have no signature, and
+Gemini rejects them (HTTP 400, verified 2026-12-03); they get Google's documented placeholder.
 
 Retries and error mapping are shared with ``openai_client``. It never logs prompts,
 outputs or the API key.
@@ -28,6 +30,9 @@ from integrations.openai_client import GENERATION_RETRIES, _is_generation_failur
 
 T = TypeVar("T", bound=BaseModel)
 
+# Google's placeholder for tool calls that did not come from Gemini (for example from Groq).
+GEMINI_UNSIGNED_CALL = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
 
 class ChatCompletionsClient:
     def __init__(
@@ -44,6 +49,7 @@ class ChatCompletionsClient:
         if not api_key:
             raise AIConfigurationError(f"API key for provider {provider!r} is not set")
         self.provider = provider
+        self._unsigned_call = GEMINI_UNSIGNED_CALL if provider == "google" else None
         self._client = openai.OpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -109,7 +115,7 @@ class ChatCompletionsClient:
         started = time.perf_counter()
         with _translate_errors():
             response = self._client.chat.completions.create(
-                model=model, messages=to_messages(instructions, input_items), tools=tool_defs,
+                model=model, messages=to_messages(instructions, input_items, self._unsigned_call), tools=tool_defs,
                 **_limit(max_output_tokens),
             )
         latency_ms = int((time.perf_counter() - started) * 1000)
@@ -159,7 +165,7 @@ class ChatCompletionsClient:
         finished = False
         with _translate_errors():
             stream = self._client.chat.completions.create(
-                model=model, messages=to_messages(instructions, input_items), stream=True,
+                model=model, messages=to_messages(instructions, input_items, self._unsigned_call), stream=True,
                 stream_options={"include_usage": True}, **_limit(max_output_tokens),
             )
             for chunk in stream:
@@ -182,12 +188,13 @@ class ChatCompletionsClient:
                         latency_ms=int((time.perf_counter() - started) * 1000))
 
 
-def to_messages(instructions: str, items: list[dict]) -> list[dict]:
+def to_messages(instructions: str, items: list[dict], unsigned_call: dict | None = None) -> list[dict]:
     """Translate Responses-format conversation items into Chat Completions messages.
 
     Consecutive ``function_call`` items become one assistant message with ``tool_calls``;
     ``function_call_output`` items become ``tool`` messages. Items that only mean something
-    to the Responses API (for example ``reasoning``) are dropped.
+    to the Responses API (for example ``reasoning``) are dropped. ``unsigned_call`` is the
+    ``extra_content`` given to tool calls that arrive without one.
     """
     messages: list[dict] = [{"role": "system", "content": instructions}]
     assistant: dict | None = None
@@ -196,8 +203,9 @@ def to_messages(instructions: str, items: list[dict]) -> list[dict]:
         if kind == "function_call":
             call = {"id": item["call_id"], "type": "function",
                     "function": {"name": item["name"], "arguments": item.get("arguments") or "{}"}}
-            if item.get("extra_content"):
-                call["extra_content"] = item["extra_content"]
+            extra = item.get("extra_content") or unsigned_call
+            if extra:
+                call["extra_content"] = extra
             if assistant is None:
                 assistant = {"role": "assistant", "content": "", "tool_calls": []}
                 messages.append(assistant)

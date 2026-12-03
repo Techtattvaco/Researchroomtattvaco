@@ -20,7 +20,12 @@ services:
         value: production
       - key: AUTH_MODE
         value: oidc
+      # Google AI Studio first; Groq takes over a call when Google is rate-limited or busy.
       - key: AI_PROVIDER
+        value: google
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: AI_FALLBACK_PROVIDER
         value: groq
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
@@ -34,8 +39,7 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      # Optional second provider: set AI_PROVIDER=google and GEMINI_MODEL to switch.
-      - key: GEMINI_API_KEY
+      - key: GEMINI_API_KEY        # Google AI Studio key
         sync: false
       - key: CRON_SECRET           # long random value; same as the GitHub secret CRON_SECRET
         sync: false

@@ -62,6 +62,8 @@ All configuration comes from environment variables, or from a local `.env` file.
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — | Used when `AI_PROVIDER=openai`. |
 | `GROQ_API_KEY` / `GROQ_MODEL` | — | Used when `AI_PROVIDER=groq`. Verified: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`. |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Used when `AI_PROVIDER=google` (a Google AI Studio key). Verified: `gemini-flash-lite-latest`. |
+| `AI_FALLBACK_PROVIDER` | — | Optional backup provider, different from `AI_PROVIDER`; its key and model must be set. When the main provider is rate-limited or unavailable, the same call is repeated on the backup. Refusals, invalid output, a wrong key or model, and the daily budget never switch provider. Every attempt is logged. A backup call's cost is logged as unknown (prices are the main provider's). |
+| `AI_FALLBACK_COOLDOWN_SECONDS` | `60` | After the main provider fails that way, the backup is tried first for this long. |
 | `AI_TIMEOUT_SECONDS` | `60` | Per-request timeout. |
 | `AI_MAX_RETRIES` | `2` | Automatic retries with backoff for connection errors, timeouts, 429 and 5xx. |
 | `AI_INPUT_COST_PER_MILLION` / `AI_OUTPUT_COST_PER_MILLION` | — | USD per million tokens for the chosen model. When unset, cost is logged as unknown. |

@@ -202,6 +202,30 @@ def test_to_messages_groups_parallel_calls_and_drops_responses_only_items():
     assert [c["id"] for c in messages[6]["tool_calls"]] == ["c"]
 
 
+def test_tool_calls_from_another_provider_get_googles_placeholder_signature():
+    """A run that fell back to Groq and returns: Gemini rejects unsigned tool calls (HTTP 400)."""
+    requests = []
+
+    def handler(req):
+        requests.append(json.loads(req.content))
+        return httpx.Response(200, json=completion({"content": "done"}))
+
+    groq_call = {"type": "function_call", "call_id": "fc_1", "name": "search_sources", "arguments": "{}",
+                 "id": "fc_1", "status": "completed"}
+    gemini_call = {"type": "function_call", "call_id": "c2", "name": "search_sources", "arguments": "{}",
+                   "extra_content": SIGNATURE}
+    history = [user_item("goal"), groq_call, tool_result_item("fc_1", "r1"), gemini_call, tool_result_item("c2", "r2")]
+    make_client(handler).generate_with_tools(model="gemini-x", instructions="i", input_items=history, tools=[SEARCH])
+    calls = [m["tool_calls"][0] for m in requests[0]["messages"] if m.get("tool_calls")]
+    assert calls[0]["extra_content"] == {"google": {"thought_signature": "skip_thought_signature_validator"}}
+    assert calls[1]["extra_content"] == SIGNATURE  # Gemini's own signature is kept
+
+
+def test_placeholder_only_for_google():
+    client = ChatCompletionsClient("k", provider="othercloud", base_url=BASE)
+    assert client._unsigned_call is None
+
+
 # --- usage -------------------------------------------------------------------------------
 
 def test_thinking_tokens_count_as_output():
