@@ -29,6 +29,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator, UserDefinedType
 
 from core.enums import (
     AccessStatus,
@@ -794,3 +795,92 @@ class Job(TimestampMixin, Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
+
+
+# --- Search by meaning (AI-native Phase 6) ------------------------------------------------------
+
+
+class _PgVector(UserDefinedType):
+    cache_ok = True
+
+    def __init__(self, dimensions: int) -> None:
+        self.dimensions = dimensions
+
+    def get_col_spec(self, **kw) -> str:
+        return f"vector({self.dimensions})"
+
+
+class Vector(TypeDecorator):
+    """A fixed-length float vector: pgvector's ``vector(n)`` on PostgreSQL (similarity search in
+    the database), a JSON list elsewhere (SQLite: similarity computed in Python)."""
+
+    impl = JSON
+    cache_ok = True
+
+    def __init__(self, dimensions: int) -> None:
+        super().__init__()
+        self.dimensions = dimensions
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(_PgVector(self.dimensions))
+        return dialect.type_descriptor(JSON())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if dialect.name == "postgresql":
+            return "[" + ",".join(f"{float(x):.7g}" for x in value) + "]"
+        return [float(x) for x in value]
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return [float(x) for x in value.strip("[]").split(",") if x]
+        return [float(x) for x in value]
+
+
+EMBEDDING_DIMENSIONS = 384
+
+
+class Embedding(Base):
+    """The meaning of one searchable record, as a vector (evidence, claim, document passage or
+    source). ``content_hash`` is the hash of the text that was embedded, so a record is embedded
+    again only when its text changes. Rows are derived data: safe to delete and rebuild."""
+
+    __tablename__ = "embeddings"
+    __table_args__ = (
+        UniqueConstraint("kind", "ref_id"),
+        Index("ix_embeddings_session_kind", "research_session_id", "kind"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    ref_id: Mapped[int] = mapped_column(Integer)
+    research_session_id: Mapped[int | None] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EvalRun(CreatedAtMixin, Base):
+    """One run of a live quality suite (``python -m ops.eval_agents``) against the real model:
+    how many test cases passed, and what it cost. Shown on the Admin page, so quality and cost
+    are tracked release by release."""
+
+    __tablename__ = "eval_runs"
+    __table_args__ = (Index("ix_eval_runs_suite_created", "suite", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    suite: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(100))
+    prompts: Mapped[dict[str, Any]] = mapped_column(default=dict)  # prompt name -> version
+    cases: Mapped[int] = mapped_column(Integer)
+    passed: Mapped[int] = mapped_column(Integer)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float | None] = mapped_column()
+    git_commit: Mapped[str | None] = mapped_column(String(40))
+    details: Mapped[dict[str, Any]] = mapped_column(default=dict)  # per-case outcomes, for the record

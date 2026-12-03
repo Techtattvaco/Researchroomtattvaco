@@ -241,6 +241,32 @@ def _catalogue():
     return Catalogue()
 
 
+class ConceptEmbedder:
+    """Deterministic stand-in for gte-small: related words share a direction, so paraphrases match."""
+
+    model = "e2e-concepts"
+    CONCEPTS = [{"ship", "ships", "vessel", "vessels", "left", "sail", "sailed", "departing", "departure"},
+                {"price", "prices", "cost", "costs", "doubled", "expensive"},
+                {"winds", "wind", "monsoon", "august", "season"}]
+
+    def embed(self, texts):
+        import hashlib
+        import math
+
+        out = []
+        for text in texts:
+            v = [0.0] * 384
+            for word in re.findall(r"[a-z]+", text.lower()):
+                hits = [i for i, group in enumerate(self.CONCEPTS) if word in group]
+                for i in hits:
+                    v[i] += 1.0
+                if not hits:
+                    v[10 + int(hashlib.md5(word.encode()).hexdigest(), 16) % 370] += 0.1
+            norm = math.sqrt(sum(x * x for x in v)) or 1.0
+            out.append([x / norm for x in v])
+        return out
+
+
 def _seed_copilot_session() -> None:
     """A session with recorded evidence and a claim (evidence can't be recorded in the new web
     app until Phase 3), recorded through the real services as the owner."""
@@ -284,6 +310,10 @@ def build_app():
         for email, role in PEOPLE.items():
             s.add(User(email=email, display_name=email.split("@")[0].title(), role=role))
     _seed_copilot_session()
+    from services import embedding_service
+
+    embedding_service.set_client(ConceptEmbedder())  # search by meaning, without a network call
+    embedding_service.index_pending()
     model, catalogue = ScriptedModel(), _catalogue()
     llm_service.build_default_client = lambda settings=None: model
     source_service.get_provider = lambda key="openalex": catalogue
