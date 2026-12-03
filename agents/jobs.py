@@ -65,6 +65,19 @@ class JobContext:
 Handler = Callable[[JobContext], None]
 _handlers: dict[str, Handler] = {}
 _llm_overrides: dict[int, Any] = {}
+_periodic: dict[str, tuple[float, Callable[[], None]]] = {}
+_periodic_last: dict[str, float] = {}
+
+
+def every(seconds: float, name: str) -> Callable[[Callable[[], None]], Callable[[], None]]:
+    """Register a check the poller runs every ``seconds`` (e.g. "queue indexing if needed").
+    Keep it quick: anything slow should enqueue a job instead of doing the work itself."""
+
+    def register(fn: Callable[[], None]) -> Callable[[], None]:
+        _periodic[name] = (seconds, fn)
+        return fn
+
+    return register
 
 
 def handler(kind: str) -> Callable[[Handler], Handler]:
@@ -300,7 +313,19 @@ class Dispatcher:
             self._last_heartbeat = time.monotonic()
             self.heartbeat()
         self.recover_orphans()
+        self.run_periodic()
         return self._start_waiting()
+
+    def run_periodic(self) -> None:
+        now = time.monotonic()
+        for name, (seconds, fn) in list(_periodic.items()):
+            if now - _periodic_last.get(name, -1e9) < seconds:
+                continue
+            _periodic_last[name] = now
+            try:
+                fn()
+            except Exception:  # one failing check must not stop the others or the poller
+                log.exception("periodic check %s failed", name)
 
     def start_poller(self) -> None:
         """Start the background poller (once per process). Called at API start-up."""
@@ -357,9 +382,20 @@ def reset_dispatcher() -> None:
             _dispatcher.stop_poller()
         _dispatcher = None
     _llm_overrides.clear()
+    _periodic_last.clear()
 
 
 # --- Helpers -----------------------------------------------------------------------------------
+
+
+def system_actor() -> Actor | None:
+    """The account housekeeping jobs act as (e.g. indexing): the earliest active owner."""
+    from core.enums import MemberRole
+
+    with session_scope() as s:
+        user = s.scalars(select(User).where(User.role == MemberRole.OWNER.value, User.is_active.is_(True))
+                         .order_by(User.created_at, User.id)).first()
+        return None if user is None else Actor(user.id, user.email, user.display_name, user.role)
 
 
 def _resolve_actor(snapshot: dict) -> Actor:

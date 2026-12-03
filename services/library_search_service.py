@@ -195,3 +195,87 @@ def search(query: str, filters: SearchFilters | None = None) -> SearchResults:
             unique.append(h)
     counts = {k: sum(1 for h in unique if h.kind == k) for k in KINDS}
     return SearchResults(query, tuple(unique), counts, tuple(truncated))
+
+
+# --- Search by words and by meaning (AI-native Phase 6) ------------------------------------------
+
+SEMANTIC_KINDS = ("source", "claim", "evidence", "passage")
+SEMANTIC_LIMIT = 15
+
+
+@dataclass(frozen=True)
+class RankedHit:
+    hit: SearchHit
+    match: str                 # "words", "meaning" or "both"
+    similarity: float | None   # cosine similarity when found by meaning
+
+
+@dataclass(frozen=True)
+class CombinedResults:
+    query: str
+    hits: tuple[RankedHit, ...]
+    meaning_enabled: bool      # False: search by meaning is off or unavailable; words only
+
+
+def search_combined(query: str, filters: SearchFilters | None = None) -> CombinedResults:
+    """Keyword results (as ``search``), then records that match by meaning but share no words
+    with the query. Keyword results that also match by meaning are marked ``both``."""
+    from services import embedding_service
+
+    filters = filters or SearchFilters()
+    words = search(query, filters)
+    kinds = [k for k in SEMANTIC_KINDS if k in filters.kinds]
+    enabled = embedding_service.enabled()
+    matches = embedding_service.nearest(query, kinds, research_session_id=filters.research_session_id,
+                                        limit=SEMANTIC_LIMIT) if enabled and kinds and terms_of(query) else []
+    by_key = {(m.kind, m.ref_id): m.similarity for m in matches}
+    ranked = [RankedHit(h, "both" if (h.kind, h.id) in by_key else "words", by_key.get((h.kind, h.id)))
+              for h in words.hits]
+    shown = {(h.kind, h.id) for h in words.hits}
+    extra = [m for m in matches if (m.kind, m.ref_id) not in shown]
+    hits = _hits_for(extra, filters)
+    ranked += [RankedHit(hits[(m.kind, m.ref_id)], "meaning", m.similarity) for m in extra if (m.kind, m.ref_id) in hits]
+    return CombinedResults(query, tuple(ranked), enabled)
+
+
+def _hits_for(matches, filters: SearchFilters) -> dict[tuple[str, int], SearchHit]:
+    """Build search hits for records found by meaning (same shape as keyword hits)."""
+    want: dict[str, list[int]] = {}
+    for m in matches:
+        want.setdefault(m.kind, []).append(m.ref_id)
+    out: dict[tuple[str, int], SearchHit] = {}
+    with session_scope() as s:
+        titles = dict(s.execute(select(ResearchSession.id, ResearchSession.title)).all())
+        session_ids = _session_scope_ids(s, filters)
+
+        def first_session(source_id: int) -> int | None:
+            stmt = select(SessionSource.research_session_id).where(SessionSource.source_id == source_id)
+            if session_ids is not None:
+                stmt = stmt.where(SessionSource.research_session_id.in_(session_ids))
+            return s.scalar(stmt.order_by(SessionSource.research_session_id).limit(1))
+
+        for src in s.scalars(select(Source).where(Source.id.in_(want.get("source", [])))):
+            sid = first_session(src.id)
+            out[("source", src.id)] = SearchHit(
+                "source", src.id, src.title, " · ".join(x for x in (src.author, src.publisher, src.publication_date) if x),
+                sid, titles.get(sid), (("source_type", src.source_type), ("access_status", src.access_status)))
+        for c in s.scalars(select(Claim).where(Claim.id.in_(want.get("claim", [])))):
+            out[("claim", c.id)] = SearchHit(
+                "claim", c.id, c.claim_text, (c.confidence_rationale or "")[:220], c.research_session_id,
+                titles.get(c.research_session_id), (("claim_status", c.verification_status),
+                                                    ("confidence", c.confidence_level), ("origin", c.origin)))
+        for ev, title in s.execute(select(Evidence, Source.title).join(Source, Source.id == Evidence.source_id)
+                                   .where(Evidence.id.in_(want.get("evidence", [])))).all():
+            sid = first_session(ev.source_id)
+            out[("evidence", ev.id)] = SearchHit(
+                "evidence", ev.id, title, snippet(ev.excerpt, ""), sid, titles.get(sid), (),
+                f"{ev.locator_type} {ev.locator_value}" if ev.locator_value else None)
+        for ch, filename, title, source_id in s.execute(
+                select(DocumentChunk, Document.filename, Source.title, Source.id)
+                .join(Document, Document.id == DocumentChunk.document_id).join(Source, Source.id == Document.source_id)
+                .where(DocumentChunk.id.in_(want.get("passage", [])))).all():
+            sid = first_session(source_id)
+            out[("passage", ch.id)] = SearchHit(
+                "passage", ch.id, f"{title} — {filename}", snippet(ch.text_content, ""), sid, titles.get(sid), (),
+                f"page {ch.page_label or ch.page_number}" if ch.page_number else ch.section_reference)
+    return out

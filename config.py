@@ -97,6 +97,15 @@ class Settings:
     # The account the nightly Discovery agent acts as (it needs the editor role or higher).
     # Unset: the earliest active owner.
     discovery_run_as: str | None = None
+    # Search by meaning (Phase 6): "none" (keyword search only) or "supabase" (Supabase's
+    # built-in gte-small model, run by the `embed` Edge Function in supabase/functions/embed).
+    embeddings_provider: str = "none"
+    embeddings_url: str | None = None      # default: <SUPABASE_URL>/functions/v1/embed
+    embeddings_secret: str | None = None   # shared with the function (its EMBED_SECRET)
+
+    @property
+    def embeddings_ready(self) -> bool:
+        return self.embeddings_provider != "none" and bool(self.embeddings_url and self.embeddings_secret)
 
     @property
     def documents_dir(self) -> Path:
@@ -211,6 +220,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
     if file_storage == "supabase" and not (supabase_url and _env("SUPABASE_SECRET_KEY")):
         raise ConfigurationError("FILE_STORAGE=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY.")
 
+    embeddings_provider = (_env("EMBEDDINGS_PROVIDER") or "none").lower()
+    if embeddings_provider not in ("none", "supabase"):
+        raise ConfigurationError(f"EMBEDDINGS_PROVIDER must be none or supabase, got {embeddings_provider!r}")
+
     provider_key = (_env("AI_PROVIDER") or DEFAULT_AI_PROVIDER).lower()
     if provider_key not in AI_PROVIDERS:
         raise ConfigurationError(f"AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}, got {provider_key!r}")
@@ -248,6 +261,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         worker_concurrency=_number("WORKER_CONCURRENCY", int, 2, minimum=1),
         cron_secret=_env("CRON_SECRET"),
         discovery_run_as=(_env("DISCOVERY_RUN_AS") or "").lower() or None,
+        embeddings_provider=embeddings_provider,
+        embeddings_url=_env("EMBEDDINGS_URL") or (f"{supabase_url}/functions/v1/embed" if supabase_url else None),
+        embeddings_secret=_env("EMBEDDINGS_SECRET"),
     )
 
 

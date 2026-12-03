@@ -384,3 +384,53 @@ export type CitationAudit = {
   report: { issues: AuditIssue[]; claims_total: number; claims_supported: number; claims_unverified: number; citations_total: number; links_ai_checked: number; links_total: number; notes: string[] };
   gaps: { uncertainties: string[]; supporting_questions: string[]; claims_without_evidence: { id: number; text: string }[] };
 };
+
+// --- Search by meaning, usage and quality (Phase 6) ---
+
+export type LibraryHit = {
+  kind: "source" | "claim" | "evidence" | "passage" | "dossier" | "idea" | "project";
+  id: number;
+  title: string;
+  snippet: string;
+  research_session_id: number | null;
+  session_title: string | null;
+  badges: [string, string][];
+  locator: string | null;
+  match: "words" | "meaning" | "both";
+  similarity: number | null;
+};
+
+export type LibrarySearch = { query: string; meaning_enabled: boolean; hits: LibraryHit[] };
+
+export type UsageRow = {
+  key: string;
+  calls: number;
+  failures: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+};
+
+export type UsageReport = { days: number; daily: UsageRow[]; by_operation: UsageRow[]; pricing_configured: boolean };
+
+export type EvalRun = {
+  id: number;
+  suite: string;
+  model: string;
+  prompts: Record<string, number>;
+  cases: number;
+  passed: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  git_commit: string | null;
+  created_at: string;
+  failures: { id: string; why?: string | null }[];
+};
+
+export type SearchIndexStatus = {
+  enabled: boolean;
+  model: string | null;
+  indexed: Record<string, number>;
+  totals: Record<string, number>;
+};

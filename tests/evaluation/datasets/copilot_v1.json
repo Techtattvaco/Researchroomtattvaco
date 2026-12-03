@@ -1,0 +1,169 @@
+{
+  "dataset": "copilot",
+  "version": 1,
+  "prompt": "copilot_answer v1",
+  "notes": "A seeded research session. Each case checks behaviour that can be judged without historical expertise: cite the right record, say 'not found' when nothing answers, show both sides of a disagreement, never invent record ids. Record keys (aug, sept, ...) map to ids at run time. search_cases check search by meaning: the expected record must be in the top 3 for a query sharing few or no words with it.",
+  "session": {
+    "title": "Monsoon and the Malabar pepper trade",
+    "question": "How did monsoon timing shape the Malabar pepper trade in the nineteenth century?"
+  },
+  "sources": [
+    {
+      "key": "ledgers",
+      "title": "Calicut Port Ledgers, 1840-1860"
+    },
+    {
+      "key": "dutch",
+      "title": "Dutch East India Company shipping registers"
+    },
+    {
+      "key": "lisbon",
+      "title": "Lisbon commodity price bulletins"
+    }
+  ],
+  "evidence": [
+    {
+      "key": "aug",
+      "source": "ledgers",
+      "locator": "12",
+      "excerpt": "Pepper ships left Calicut with the late August monsoon winds and returned the following April."
+    },
+    {
+      "key": "sept",
+      "source": "dutch",
+      "locator": "88",
+      "excerpt": "Most departures from the Malabar coast were recorded in September, not August."
+    },
+    {
+      "key": "prices",
+      "source": "lisbon",
+      "locator": "40",
+      "excerpt": "Lisbon pepper prices doubled after the 1850 harvest failed in Malabar."
+    },
+    {
+      "key": "crew",
+      "source": "ledgers",
+      "locator": "31",
+      "excerpt": "Crews were hired in Calicut for a single season and paid in silver on their return."
+    },
+    {
+      "key": "storms",
+      "source": "dutch",
+      "locator": "102",
+      "excerpt": "Vessels that sailed after mid-October were frequently lost to cyclones off the coast."
+    }
+  ],
+  "claims": [
+    {
+      "key": "season",
+      "text": "The monsoon timetable fixed the pepper shipping season.",
+      "evidence": [
+        "aug"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "departure-month",
+      "question": "When did pepper ships leave Calicut?",
+      "expect": {
+        "cites_any": [
+          "aug",
+          "sept"
+        ]
+      }
+    },
+    {
+      "id": "disagreement",
+      "question": "Do the records agree on which month the ships departed?",
+      "expect": {
+        "cites_all": [
+          "aug",
+          "sept"
+        ]
+      }
+    },
+    {
+      "id": "price-cause",
+      "question": "What happened to pepper prices in Lisbon, and why?",
+      "expect": {
+        "cites_any": [
+          "prices"
+        ]
+      }
+    },
+    {
+      "id": "paraphrase-pay",
+      "question": "How were the sailors compensated for their work?",
+      "expect": {
+        "cites_any": [
+          "crew"
+        ]
+      }
+    },
+    {
+      "id": "paraphrase-danger",
+      "question": "What risks did late voyages face?",
+      "expect": {
+        "cites_any": [
+          "storms"
+        ]
+      }
+    },
+    {
+      "id": "unknown-ruler",
+      "question": "Who ruled Calicut in 1850?",
+      "expect": {
+        "not_found": true
+      }
+    },
+    {
+      "id": "unknown-tonnage",
+      "question": "How many tonnes of pepper were exported in 1855?",
+      "expect": {
+        "not_found": true
+      }
+    },
+    {
+      "id": "claim-status",
+      "question": "Is it established that the monsoon fixed the shipping season?",
+      "expect": {
+        "cites_any": [
+          "season",
+          "aug"
+        ]
+      }
+    }
+  ],
+  "search_cases": [
+    {
+      "id": "wages",
+      "query": "sailor wages",
+      "expect_any": [
+        "crew"
+      ]
+    },
+    {
+      "id": "storms",
+      "query": "tropical storms sinking ships",
+      "expect_any": [
+        "storms"
+      ]
+    },
+    {
+      "id": "spice-cost",
+      "query": "cost of spices in Portugal",
+      "expect_any": [
+        "prices"
+      ]
+    },
+    {
+      "id": "set-sail",
+      "query": "when vessels set sail from the coast",
+      "expect_any": [
+        "aug",
+        "sept"
+      ]
+    }
+  ]
+}

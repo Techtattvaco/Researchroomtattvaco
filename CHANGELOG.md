@@ -2,6 +2,20 @@
 
 All notable changes to Research Room are recorded here.
 
+## [0.17.0-dev] — 2026-12-03 — AI-native Phase 6: search by meaning, quality and cost
+
+Details, first live results and the remaining set-up: `docs/AI_NATIVE_PHASE_6.md`.
+
+### Added
+- **Search by meaning:** evidence, claims, document passages and sources are embedded with Supabase's built-in `gte-small` model (new Edge Function `supabase/functions/embed`, protected by a shared secret) and searched with pgvector. Indexing runs in the background and embeds only new or changed text. It falls back to keyword search whenever it's off or unavailable.
+- **Library search in the web app:** keyword matches plus matches by meaning (labelled "similar meaning").
+- **Copilot retrieval** adds records that match the question's meaning in large sessions. The grounding check is unchanged.
+- **Quality tracking:** `python -m ops.eval_agents [--record]` runs live benchmark suites (copilot, plan, search) in an isolated database and records results. A new CI workflow (`checks.yml`) runs pyflakes, the Python suite, web type-check and lint, and the browser tests on every PR.
+- **Cost dashboard** on the Admin page: tokens per day, usage by feature, cost when prices are configured, recorded quality runs, and search-index status with "Index now".
+- **Migration 0015:** the `vector` extension, and the `embeddings` and `eval_runs` tables (row-level security on PostgreSQL). Additive.
+- **New settings:** `EMBEDDINGS_PROVIDER`, `EMBEDDINGS_SECRET`, `EMBEDDINGS_URL`.
+- **Tests:** 15 Python tests and 2 browser journeys. Python suite: 594 passed. Browser tests: 20 passed.
+
 ## [0.16.0-dev] — 2026-12-03 — AI-native Phase 5: Writer, Ideation, and every page in the web app
 
 Details and release steps: `docs/AI_NATIVE_PHASE_5.md`.

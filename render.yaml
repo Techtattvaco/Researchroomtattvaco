@@ -38,3 +38,7 @@ services:
         sync: false
       - key: WORKER_CONCURRENCY    # agent runs at once in the in-process worker
         value: "2"
+      - key: EMBEDDINGS_PROVIDER   # "supabase" once the embed Edge Function is deployed; "none" = keywords only
+        value: none
+      - key: EMBEDDINGS_SECRET     # same value as the Edge Function's EMBED_SECRET
+        sync: false

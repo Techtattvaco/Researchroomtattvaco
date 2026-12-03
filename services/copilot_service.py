@@ -106,13 +106,14 @@ class Retrieval:
     evidence_matched: int = 0
     claims_matched: int = 0
     whole_session: bool = False
+    by_meaning: int = 0  # records added because they match the question's meaning (Phase 6)
 
     @property
     def summary(self) -> dict:
         return {"terms": self.terms, "evidence": sum(1 for k in self.records if k[0] == "E"),
                 "claims": sum(1 for k in self.records if k[0] == "C"),
                 "evidence_total": self.evidence_total, "claims_total": self.claims_total,
-                "whole_session": self.whole_session}
+                "whole_session": self.whole_session, "by_meaning": self.by_meaning}
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,13 @@ def retrieve(research_session_id: int, message: str, previous_question: str | No
     chosen_ev, ev_matched = _select(evidence, ev_scores, MAX_EVIDENCE, bool(terms), whole)
     cl_scores = [_score(terms, c.claim_text, c.confidence_rationale) for c in claims]
     chosen_cl, cl_matched = _select(claims, cl_scores, MAX_CLAIMS, bool(terms), whole)
+    by_meaning = 0
+    if not whole:  # a big session: also take records close in meaning that share no words with the question
+        chosen_ev, n_ev = _add_by_meaning(chosen_ev, by_id, research_session_id, message, "evidence", MAX_EVIDENCE,
+                                          MEANING_EVIDENCE)
+        chosen_cl, n_cl = _add_by_meaning(chosen_cl, {c.id: c for c in claims}, research_session_id, message, "claim",
+                                          MAX_CLAIMS, MEANING_CLAIMS)
+        by_meaning = n_ev + n_cl
 
     given = {ev.id for ev in chosen_ev}
     extra = 0
@@ -268,15 +276,36 @@ def retrieve(research_session_id: int, message: str, previous_question: str | No
     records = {f"E{ev.id}": _evidence_record(ev) for ev in chosen_ev}
     records.update({f"C{c.id}": _claim_record(c) for c in chosen_cl})
     lines = [_evidence_line(ev) for ev in chosen_ev] + [_claim_line(c, given) for c in chosen_cl]
-    return Retrieval(terms, records, lines, len(evidence), len(claims), ev_matched, cl_matched, whole_session=whole)
+    return Retrieval(terms, records, lines, len(evidence), len(claims), ev_matched, cl_matched, whole_session=whole,
+                     by_meaning=by_meaning)
+
+
+MEANING_EVIDENCE = 4   # at most this many evidence records added by meaning…
+MEANING_CLAIMS = 3     # …and claims, within the usual totals
+
+
+def _add_by_meaning(chosen: list, by_id: dict, research_session_id: int, message: str, kind: str, total: int,
+                    most: int) -> tuple[list, int]:
+    """Records close in meaning to the question that keyword search didn't pick, replacing the
+    weakest keyword picks if needed. Nothing changes when search by meaning is off."""
+    from services import embedding_service
+
+    picked = {r.id for r in chosen}
+    extra = [by_id[m.ref_id] for m in embedding_service.nearest(message, (kind,), research_session_id=research_session_id,
+                                                                 limit=most + len(picked))
+             if m.ref_id in by_id and m.ref_id not in picked][:most]
+    if not extra:
+        return chosen, 0
+    return chosen[:max(0, total - len(extra))] + extra, len(extra)
 
 
 def _search_note(r: Retrieval) -> str:
     if r.whole_session:
         return f"all {r.evidence_total} evidence records and {r.claims_total} claims in this session"
     terms = ", ".join(r.terms) or "(no search terms: most recent records)"
-    return (f"keyword search for {terms}: {r.summary['evidence']} of {r.evidence_total} evidence records and "
+    note = (f"keyword search for {terms}: {r.summary['evidence']} of {r.evidence_total} evidence records and "
             f"{r.summary['claims']} of {r.claims_total} claims")
+    return note + (f"; {r.by_meaning} of them found by meaning rather than shared words" if r.by_meaning else "")
 
 
 # --- Asking ---------------------------------------------------------------------------------

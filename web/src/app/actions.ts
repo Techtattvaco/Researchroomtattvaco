@@ -250,3 +250,11 @@ export async function addDependency(sessionId: number, _prev: ActionState, form:
 export async function removeDependency(dependencyId: number, reason: string): Promise<ActionState> {
   return done(await apiPost(`/dependencies/${id(dependencyId)}/remove`, { reason }));
 }
+
+// --- Phase 6: search by meaning ---
+
+export async function indexSearchNow(): Promise<ActionState & { message?: string }> {
+  const res = await apiPost<{ queued: boolean; message?: string }>("/admin/search-index/run");
+  if (!res.ok) return { error: res.error.message };
+  return res.data.queued ? { message: "Indexing queued. Refresh in a minute to see the counts." } : { error: res.data.message };
+}

@@ -91,7 +91,25 @@ start the run. One secret ties the two together:
 Scheduled workflows run only from the default branch (`main`), and GitHub may delay them by
 several minutes at busy times.
 
-## 5. Check
+## 5. Search by meaning (Phase 6)
+
+The library and the Copilot can also match by meaning, using Supabase's built-in `gte-small`
+model in a small Edge Function (`supabase/functions/embed`). Free within Supabase's Edge Function
+limits (500,000 calls a month on the free plan). Until it is set up, search matches words only.
+
+1. Install the Supabase CLI (`brew install supabase/tap/supabase`) and sign in: `supabase login`.
+2. From the project folder, link the project and deploy the function:
+   ```bash
+   supabase link --project-ref <project-ref>           # the id in https://<project-ref>.supabase.co
+   supabase secrets set EMBED_SECRET=<long random value>
+   supabase functions deploy embed --no-verify-jwt     # the function checks EMBED_SECRET itself
+   ```
+3. **Render** → the API service → Environment: `EMBEDDINGS_PROVIDER=supabase` and
+   `EMBEDDINGS_SECRET=<the same value>`.
+4. Within a few minutes the worker indexes everything recorded so far. Administration → Search by
+   meaning shows the counts (and has an "Index now" button).
+
+## 6. Check
 
 1. Open the Vercel address, sign in with Google, open a research session.
 2. Run the Scout: steps should appear live. Approve a proposal; it appears under Sources.
