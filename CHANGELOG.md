@@ -2,6 +2,17 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Google AI Studio provider and automatic fallback
+
+### Added
+- **Google AI Studio as an AI provider:** `AI_PROVIDER=google` with `GEMINI_API_KEY` and `GEMINI_MODEL`. Google's OpenAI-compatible endpoint has no Responses API, so a new client (`integrations/chat_client.py`) uses Chat Completions and translates the agents' conversation history. Gemini's thought signatures are sent back on each tool-calling turn. Thinking tokens are counted as output, so the daily budget and cost stay accurate. Every call still goes through `services/llm_service.py`. Groq and OpenAI are unchanged; switching provider is one setting.
+- **Live check on Google `gemini-flash-lite-latest`** (2026-12-03, throwaway database): research plan suite 5/5, Copilot suite 8/8, and a Scout run that searched, proposed 3 works from its own results and finished in 3 turns. Several larger Gemini models answered 503 "high demand" at the time, and `gemini-2.5-flash` has been retired (404).
+- **Automatic fallback between providers:** `AI_FALLBACK_PROVIDER` (for example Google first, then Groq). When the main provider is rate-limited or unavailable (429, 503, timeouts, connection errors), `LLMService` repeats the same call on the backup. Refusals, invalid output, a wrong key or model, and the daily budget never switch provider. Every attempt is logged in `ai_usage_logs` under the provider that made it. After such a failure the backup is tried first for `AI_FALLBACK_COOLDOWN_SECONDS` (default 60). A streamed answer falls back only before any text was sent. A backup call's cost is logged as unknown, because configured prices are the main provider's.
+- **Agent runs can change provider mid-run.** Gemini rejects tool calls in history that have no thought signature (HTTP 400, verified live), so calls made by another provider get Google's documented placeholder. Gemini's field is removed before history is sent to a Responses API provider.
+- **Live check of fallback** (throwaway database): a Scout run went Google → Groq (simulated 503 on turn 2) → Google, and completed with 3 proposals from its own searches. All 5 calls were logged.
+- `render.yaml` now uses Google AI Studio first with Groq as the backup. `ops.check` shows the backup provider.
+- **Tests:** 47 offline tests for the new client, fallback, provider settings and client choice. Python suite: 517 passed (after the Streamlit tests were removed in 0.18.0).
+
 ## [0.18.0-dev] — 2026-12-03 — Streamlit retired
 
 The web app (Vercel) and API (Render) are now the whole product. The last version with the Streamlit app is the git tag `streamlit-final`.

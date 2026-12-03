@@ -90,6 +90,9 @@ def run_checks() -> list[tuple[str, str, str]]:
         add(PASS, "AI provider", f"{settings.provider.label} · {settings.ai_model}")
     else:
         add(WARN, "AI provider", "not configured: AI features will be disabled")
+    if settings.ai_ready and settings.fallback:
+        add(PASS, "AI fallback", f"{settings.fallback.label} · {settings.ai_fallback_model} "
+                                 "(used when the main provider is rate-limited or unavailable)")
     if settings.ai_ready and not (settings.ai_daily_token_limit or settings.ai_daily_cost_limit_usd):
         add(WARN, "AI spend cap", "no daily cap: set AI_DAILY_TOKEN_LIMIT and/or AI_DAILY_COST_LIMIT_USD")
 

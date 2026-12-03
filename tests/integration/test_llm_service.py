@@ -118,6 +118,17 @@ def test_default_client_uses_groq_endpoint(monkeypatch, migrated_db):
     client = build_default_client(load_settings())
     assert client.provider == "groq"
     assert str(client._client.base_url).rstrip("/") == "https://api.groq.com/openai/v1"
+    assert type(client).__name__ == "OpenAIClient"
+
+
+def test_default_client_uses_chat_completions_for_google(monkeypatch, migrated_db):
+    monkeypatch.setenv("AI_PROVIDER", "google")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-x")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+    client = build_default_client(load_settings())
+    assert client.provider == "google"
+    assert type(client).__name__ == "ChatCompletionsClient"
+    assert str(client._client.base_url).rstrip("/") == "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 def test_usage_summary_and_recent(settings):

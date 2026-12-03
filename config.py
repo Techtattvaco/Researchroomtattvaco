@@ -8,7 +8,7 @@ obtain the cached settings object.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,13 +27,18 @@ DEFAULT_SQLITE_FILENAME = "research_room.db"
 
 @dataclass(frozen=True)
 class AIProvider:
-    """An OpenAI-compatible endpoint. All providers use the same client and API shape."""
+    """An OpenAI-compatible endpoint, reached with the OpenAI SDK.
+
+    ``api`` is the request shape the endpoint supports: ``"responses"`` (the Responses API)
+    or ``"chat"`` (Chat Completions, for providers without the Responses API).
+    """
 
     key: str
     label: str
     base_url: str | None
     api_key_env: str
     model_env: str
+    api: str = "responses"
 
 
 AI_PROVIDERS: dict[str, AIProvider] = {
@@ -41,6 +46,11 @@ AI_PROVIDERS: dict[str, AIProvider] = {
     # Groq's OpenAI-compatible endpoint; Responses API + strict structured outputs
     # verified live on 2026-11-27 (see docs/reviews/milestone-03.md).
     "groq": AIProvider("groq", "Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", "GROQ_MODEL"),
+    # Google AI Studio (Gemini). Its OpenAI-compatible endpoint has no Responses API (404),
+    # so it uses Chat Completions. Strict tools, structured output and streaming verified
+    # live on 2026-12-03 with gemini-flash-lite-latest.
+    "google": AIProvider("google", "Google AI Studio", "https://generativelanguage.googleapis.com/v1beta/openai/",
+                         "GEMINI_API_KEY", "GEMINI_MODEL", api="chat"),
 }
 DEFAULT_AI_PROVIDER = "openai"
 
@@ -54,6 +64,11 @@ class Settings:
     ai_provider: str = DEFAULT_AI_PROVIDER
     ai_api_key: str | None = None
     ai_model: str | None = None
+    # Optional backup provider, used when the main one is rate-limited or unavailable.
+    ai_fallback_provider: str | None = None
+    ai_fallback_api_key: str | None = field(default=None, repr=False)
+    ai_fallback_model: str | None = None
+    ai_fallback_cooldown_seconds: float = 60.0
     ai_timeout_seconds: float = 60.0
     ai_max_retries: int = 2
     # Prices are deployment configuration, not code: they change over time.
@@ -135,6 +150,10 @@ class Settings:
         return bool(self.ai_api_key and self.ai_model)
 
     @property
+    def fallback(self) -> AIProvider | None:
+        return AI_PROVIDERS[self.ai_fallback_provider] if self.ai_fallback_provider else None
+
+    @property
     def ai_pricing_configured(self) -> bool:
         return self.ai_input_cost_per_million is not None and self.ai_output_cost_per_million is not None
 
@@ -143,7 +162,8 @@ class Settings:
             f"Settings(app_env={self.app_env!r}, database_url=<redacted>, "
             f"storage_dir={str(self.storage_dir)!r}, log_level={self.log_level!r}, "
             f"ai_provider={self.ai_provider!r}, ai_configured={self.ai_configured}, "
-            f"ai_model={self.ai_model!r}, file_storage={self.file_storage!r})"
+            f"ai_model={self.ai_model!r}, ai_fallback_provider={self.ai_fallback_provider!r}, "
+            f"ai_fallback_model={self.ai_fallback_model!r}, file_storage={self.file_storage!r})"
         )
 
 
@@ -217,6 +237,19 @@ def load_settings(env_file: Path | None = None) -> Settings:
         raise ConfigurationError(f"AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}, got {provider_key!r}")
     provider = AI_PROVIDERS[provider_key]
 
+    fallback_key = (_env("AI_FALLBACK_PROVIDER") or "").lower() or None
+    fallback = None
+    if fallback_key:
+        if fallback_key not in AI_PROVIDERS:
+            raise ConfigurationError(
+                f"AI_FALLBACK_PROVIDER must be one of {sorted(AI_PROVIDERS)}, got {fallback_key!r}")
+        if fallback_key == provider_key:
+            raise ConfigurationError("AI_FALLBACK_PROVIDER must be different from AI_PROVIDER.")
+        fallback = AI_PROVIDERS[fallback_key]
+        if not (_env(fallback.api_key_env) and _env(fallback.model_env)):
+            raise ConfigurationError(
+                f"AI_FALLBACK_PROVIDER={fallback_key} needs {fallback.api_key_env} and {fallback.model_env}.")
+
     return Settings(
         app_env=app_env,
         database_url=database_url,
@@ -225,6 +258,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ai_provider=provider_key,
         ai_api_key=_env(provider.api_key_env),
         ai_model=_env(provider.model_env),
+        ai_fallback_provider=fallback_key,
+        ai_fallback_api_key=_env(fallback.api_key_env) if fallback else None,
+        ai_fallback_model=_env(fallback.model_env) if fallback else None,
+        ai_fallback_cooldown_seconds=_number("AI_FALLBACK_COOLDOWN_SECONDS", float, 60.0, minimum=0),
         ai_timeout_seconds=_number("AI_TIMEOUT_SECONDS", float, 60.0, minimum=1),
         ai_max_retries=_number("AI_MAX_RETRIES", int, 2, minimum=0),
         ai_input_cost_per_million=_number("AI_INPUT_COST_PER_MILLION", float, None, minimum=0),

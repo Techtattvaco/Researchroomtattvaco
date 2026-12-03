@@ -50,6 +50,8 @@ Status values: **Complete**, **Partial**, **In progress**, **Not started**, **Bl
 | M3-08 | Settings: AI status, connection test, usage | Medium | Complete | Test button disabled until configured; end-to-end path from click to log to UI | `test_app_smoke.py` (fake provider) |
 | M3-09 | Live API verification | High | Complete | One successful Settings → Test connection against a live provider | Groq `openai/gpt-oss-120b`, 2026-11-27: valid output, logged |
 | M3-11 | Groq as a configurable provider (user request) | High | Complete | `AI_PROVIDER=groq` uses Groq's endpoint, key and model; no key crosses providers | `test_config.py`, `test_openai_client.py`, `test_llm_service.py`, live check |
+| M3-12 | Google AI Studio as a configurable provider (user request: Groq's per-minute limit during testing) | High | Complete | `AI_PROVIDER=google` uses Google's key and model through Chat Completions; agents, structured output and streaming work; budget and logging unchanged | `test_chat_client.py`, `test_config.py`, `test_llm_service.py`, live check 2026-12-03 (`gemini-flash-lite-latest`: plan 5/5, Copilot 8/8, Scout completed) |
+| M3-13 | Automatic fallback between AI providers (user request: Google first, then Groq) | High | Complete | Rate-limit and outage failures repeat the call on the backup; other failures never switch; every attempt logged; agent runs can change provider mid-run | `test_llm_fallback.py`, `test_chat_client.py`, `test_openai_client.py`, `test_config.py`, live check 2026-12-03 (Google → Groq → Google Scout run completed) |
 | M3-10 | Documentation | Medium | Complete | CHANGELOG, tracker, review, README | — |
 
 ## Milestone 4 — Research Engine

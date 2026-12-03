@@ -143,8 +143,8 @@ class OpenAIClient:
         started = time.perf_counter()
         with _translate_errors():
             response = self._client.responses.create(
-                model=model, instructions=instructions, input=input_items, tools=tool_defs,
-                store=False, **kwargs,
+                model=model, instructions=instructions, input=[_responses_item(i) for i in input_items],
+                tools=tool_defs, store=False, **kwargs,
             )
         latency_ms = int((time.perf_counter() - started) * 1000)
         if getattr(response, "status", None) == "incomplete":
@@ -265,6 +265,12 @@ def _is_generation_failure(exc: Exception) -> bool:
         getattr(exc, "code", None) in GENERATION_RETRY_CODES
         or "failed to generate json" in str(getattr(exc, "message", "")).lower()
     )
+
+
+def _responses_item(item: dict) -> dict:
+    """Drop fields another provider added to history (Gemini's ``extra_content`` thought
+    signature, when a run moved here from Google) that the Responses API doesn't define."""
+    return {k: v for k, v in item.items() if k != "extra_content"} if "extra_content" in item else item
 
 
 def _has_refusal(response) -> bool:
