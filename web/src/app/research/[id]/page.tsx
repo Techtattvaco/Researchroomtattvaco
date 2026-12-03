@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { PlanActions } from "./plan-actions";
 import { ProposalActions } from "./proposal-actions";
+import { FullTextStatus } from "@/components/fulltext-status";
 import { ScoutPanel } from "./scout-panel";
 
 type Params = Promise<{ id: string }>;
@@ -149,6 +150,7 @@ async function Studio({ params }: { params: Params }) {
                   {[s.author, s.publication_date, s.provider && `via ${s.provider}`].filter(Boolean).join(" · ")}
                   {s.discovery_query && ` · found with "${s.discovery_query}"`}
                 </p>
+                <FullTextStatus sessionId={sid} source={s} canWrite={can("research.write")} />
               </li>
             ))}
           </ul>

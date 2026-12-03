@@ -50,6 +50,7 @@ from core.enums import (
     DossierStatus,
     EvidenceRelationship,
     ExtractionStatus,
+    FullTextStatus,
     JobStatus,
     LocatorType,
     PlanReviewStatus,
@@ -248,6 +249,7 @@ class Source(TimestampMixin, Base):
     __table_args__ = (
         enum_check("source_type", SourceType),
         enum_check("access_status", AccessStatus),
+        enum_check("fulltext_status", FullTextStatus),
         UniqueConstraint("provider", "external_id"),
     )
 
@@ -269,6 +271,11 @@ class Source(TimestampMixin, Base):
     provider: Mapped[str | None] = mapped_column(String(50))
     external_id: Mapped[str | None] = mapped_column(String(200))
     doi: Mapped[str | None] = mapped_column(String(255), index=True)
+    # Automatic open-access full text: status, where the copy came from, and why when none was found.
+    fulltext_status: Mapped[str | None] = mapped_column(String(16))
+    fulltext_url: Mapped[str | None] = mapped_column(Text)
+    fulltext_note: Mapped[str | None] = mapped_column(Text)
+    fulltext_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SourceDependency(CreatedAtMixin, Base):

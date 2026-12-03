@@ -2,6 +2,16 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Automatic open-access full texts
+
+### Added
+- **Full texts fetched automatically:** when a source is registered (a Scout or Discovery proposal approved, or added by hand), a background job looks for a legitimate open-access copy (OpenAlex locations, arXiv, and Unpaywall when `UNPAYWALL_EMAIL` is set) and attaches it as a document through the normal upload path. The Reader can read it straight away. Only copies the catalogues list as open access are used.
+- **Safe downloads:** only http/https; every host, including redirects, must be a public internet address; size cap (`MAX_UPLOAD_MB`); timeouts; only real PDFs are accepted. Journal landing pages are followed to their PDF through the standard `citation_pdf_url` tag.
+- **Status on each source** in the Research Studio ("Full text attached", with the copy's origin and licence; "No open-access copy", with the reason), plus a **Find full text** / **Look again** button. Endpoint: `POST /research/sessions/{id}/sources/{source_id}/fulltext`.
+- **Migration 0016:** `fulltext_status`, `fulltext_url`, `fulltext_note` and `fulltext_checked_at` on `sources`. Additive.
+- **New settings:** `FULLTEXT_FETCH` (default on; off in tests) and `UNPAYWALL_EMAIL` (optional).
+- **Live check** against OpenAlex: 2 of 4 open-access works on the Indian Ocean trade were fetched and read automatically (an 18-page journal article and a 159-page sourcebook). The other 2 publishers refuse automated downloads (HTTP 403).
+
 ## [0.17.0-dev] — 2026-12-03 — AI-native Phase 6: search by meaning, quality and cost
 
 Details, first live results and the remaining set-up: `docs/AI_NATIVE_PHASE_6.md`.
