@@ -12,6 +12,8 @@ No email or other personal data is sent.
 
 from __future__ import annotations
 
+from datetime import date
+
 from core.logging_config import get_logger
 from integrations.sources.base import (
     CAPABILITY_SEARCH,
@@ -115,7 +117,7 @@ class OpenAlexProvider:
         self._max_retries = max_retries
         self._sleep = sleep
 
-    def search(self, query: str, limit: int = 10) -> SearchResponse:
+    def search(self, query: str, limit: int = 10, published_since: date | None = None) -> SearchResponse:
         query = (query or "").strip()
         if not query:
             raise ValueError("Search query is empty")
@@ -124,6 +126,8 @@ class OpenAlexProvider:
             "per_page": max(1, min(limit, MAX_PER_PAGE)),
             "select": SELECT_FIELDS,
         }
+        if published_since:
+            params["filter"] = f"from_publication_date:{published_since.isoformat()}"
         if self._api_key:
             params["api_key"] = self._api_key
 

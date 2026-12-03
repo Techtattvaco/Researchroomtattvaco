@@ -42,6 +42,10 @@ CONFIG_ENV_VARS = (
     "SUPABASE_JWT_SECRET",
     "SUPABASE_AUTH_PROVIDERS",
     "API_CORS_ORIGINS",
+    "WORKER_ENABLED",
+    "WORKER_CONCURRENCY",
+    "CRON_SECRET",
+    "DISCOVERY_RUN_AS",
 )
 
 
@@ -100,8 +104,21 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ite
     reset_settings_cache()
     reset_engine_cache()
     yield database_url
+    _finish_background_jobs()
     reset_engine_cache()
     reset_settings_cache()
+
+
+def _finish_background_jobs() -> None:
+    """Let any job a test started finish, then forget the dispatcher (no work leaks into the
+    next test's database)."""
+    import sys
+
+    jobs = sys.modules.get("agents.jobs")
+    if jobs is not None:
+        if jobs._dispatcher is not None:
+            jobs._dispatcher.drain(timeout=10)
+        jobs.reset_dispatcher()
 
 
 @pytest.fixture(autouse=True)

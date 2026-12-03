@@ -155,6 +155,12 @@ function StepLine({ step }: { step: StepView }) {
       } else if (step.tool_name === "propose_source") {
         icon = "＋";
         text = `${refusedResult(d) ? "Proposal refused" : "Proposed"} ${String(args.source_id ?? "")}: ${String(args.reason ?? "")}`;
+      } else if (step.tool_name === "search_recent") {
+        icon = "🔎";
+        text = `Searched recent work for “${String(args.query ?? "")}”`;
+      } else if (step.tool_name === "propose_subject") {
+        icon = "💡";
+        text = `${refusedResult(d) ? "Subject idea refused" : "Proposed a subject idea"}: ${clip(String(args.title ?? ""), 140)}`;
       } else if (step.tool_name === "search_passages") {
         icon = "🔎";
         text = `Searched documents for “${String(args.query ?? "")}”`;
@@ -179,8 +185,12 @@ function StepLine({ step }: { step: StepView }) {
       break;
     case "finish": {
       icon = "✓";
-      const recorded = (d.recorded as { proposals?: number } | undefined)?.proposals;
-      text = `Finished${recorded !== undefined ? ` with ${recorded} proposal${recorded === 1 ? "" : "s"}` : ""}`;
+      const saved = d.recorded as { proposals?: number; candidates?: number } | undefined;
+      const recorded = saved?.proposals;
+      text =
+        saved?.candidates !== undefined
+          ? `Finished with ${saved.candidates} candidate${saved.candidates === 1 ? "" : "s"} for the Discovery Feed`
+          : `Finished${recorded !== undefined ? ` with ${recorded} proposal${recorded === 1 ? "" : "s"}` : ""}`;
       const report = (d.report ?? {}) as { gaps?: string[]; open_questions?: string[] };
       const gaps = [...(report.gaps ?? []), ...(report.open_questions ?? [])].filter(Boolean);
       if (gaps.length) text += `. Gaps: ${gaps.join("; ")}`;

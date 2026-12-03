@@ -44,10 +44,12 @@ from core.enums import (
     CopilotMessageStatus,
     CopilotRole,
     CreativeStatus,
+    DiscoveryKind,
     DiscoveryStatus,
     DossierStatus,
     EvidenceRelationship,
     ExtractionStatus,
+    JobStatus,
     LocatorType,
     PlanReviewStatus,
     MemberRole,
@@ -541,6 +543,7 @@ class DiscoveryItem(CreatedAtMixin, Base):
     __tablename__ = "discovery_items"
     __table_args__ = (
         enum_check("status", DiscoveryStatus),
+        enum_check("kind", DiscoveryKind),
         score_check("relevance_score"),
         score_check("novelty_score"),
     )
@@ -555,6 +558,16 @@ class DiscoveryItem(CreatedAtMixin, Base):
         String(32), default=DiscoveryStatus.CANDIDATE.value, index=True
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Phase 4: candidates proposed by the Discovery agent. Older rows leave these empty.
+    kind: Mapped[str | None] = mapped_column(String(16))
+    rationale: Mapped[str | None] = mapped_column(Text)
+    # The catalogue works behind the candidate (ids, titles, years) exactly as the search returned them.
+    payload: Mapped[dict[str, Any] | None] = mapped_column()
+    run_id: Mapped[int | None] = mapped_column(fk("agent_runs.id", "SET NULL"), index=True)
+    research_session_id: Mapped[int | None] = mapped_column(fk("research_sessions.id", "SET NULL"))
+    reviewed_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    result_ref: Mapped[str | None] = mapped_column(String(200))  # e.g. the source registered on approval
 
 
 # --- Registry & audit -------------------------------------------------------
@@ -742,3 +755,42 @@ class CopilotMessage(CreatedAtMixin, Base):
     data: Mapped[dict[str, Any]] = mapped_column(default=dict)
     error: Mapped[str | None] = mapped_column(Text)
     ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))
+
+
+# --- Background work (AI-native Phase 4) ------------------------------------------------------
+
+
+class Job(TimestampMixin, Base):
+    """One unit of background work, kept in the database so it survives restarts.
+
+    ``kind`` names a registered handler (``agents.jobs``); ``params`` holds everything needed to
+    rebuild the work from scratch, so a job queued before a restart still runs after it. A job
+    acts as ``actor`` (a snapshot; the role is re-read from ``users`` when it runs). While it
+    runs, the worker that claimed it (``locked_by``) refreshes ``heartbeat_at``; a running job
+    whose heartbeat stops was cut off and is recovered by the next worker.
+    """
+
+    __tablename__ = "jobs"
+    __table_args__ = (
+        enum_check("status", JobStatus),
+        CheckConstraint("attempts >= 0", name="attempts_non_negative"),
+        Index("ix_jobs_status_run_after", "status", "run_after"),
+        UniqueConstraint("dedupe_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default=JobStatus.QUEUED.value)
+    run_id: Mapped[int | None] = mapped_column(fk("agent_runs.id", "SET NULL"), index=True)
+    params: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    actor: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # Set for work that must happen at most once per key (e.g. "discovery:2026-12-02").
+    dedupe_key: Mapped[str | None] = mapped_column(String(100))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=2)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    locked_by: Mapped[str | None] = mapped_column(String(64))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)

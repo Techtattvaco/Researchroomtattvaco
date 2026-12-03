@@ -15,6 +15,10 @@
     "version": 5,
     "sha256": "e964e62658f407c1f5dffda67cb5e47139a7b2e497a28a54cdbe96b97c1d17e1"
   },
+  "discovery_agent": {
+    "version": 1,
+    "sha256": "d710e30630c4a8ae4bdb24740386d83edc484cd514facd516eccbbd60ae4d12e"
+  },
   "evidence_support": {
     "version": 1,
     "sha256": "72e35354e97f0d18a2d0f78b4d63fc42b8674440478839f24e0d596cb5674394"

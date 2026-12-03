@@ -34,3 +34,7 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: CRON_SECRET           # long random value; same as the GitHub secret CRON_SECRET
+        sync: false
+      - key: WORKER_CONCURRENCY    # agent runs at once in the in-process worker
+        value: "2"

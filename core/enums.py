@@ -214,6 +214,18 @@ class AgentProposalStatus(StrEnum):  # agents propose; people decide
     REJECTED = "rejected"
 
 
+class JobStatus(StrEnum):  # AI-native Phase 4: one unit of background work
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class DiscoveryKind(StrEnum):  # what a Discovery Feed candidate is
+    SOURCE = "source"    # a newly published work relevant to active research
+    SUBJECT = "subject"  # a new subject idea, backed by works the agent found
+
+
 class CopilotRole(StrEnum):  # AI-native Phase 2: who wrote a Copilot message
     PERSON = "person"
     COPILOT = "copilot"

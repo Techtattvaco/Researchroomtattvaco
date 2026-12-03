@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agents.runtime import (AgentDefinition, Limits, RunContext, RunResult, Tool, create_run, execute_in_background,
+from agents import jobs
+from agents.runtime import (AgentDefinition, Limits, RunContext, RunResult, Tool, create_run,
                             execute_run, record_note)
 from core.access import requires
 from core.enums import PlanReviewStatus
@@ -112,12 +113,14 @@ def run_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
 @requires("research.write")
 def start_scout(research_session_id: int, *, max_proposals: int = MAX_PROPOSALS,
                 limits: Limits | None = None, llm: LLMService | None = None) -> int:
-    """Create the Scout's run and execute it in the background; returns the run id at once.
+    """Create the Scout's run and queue it as a background job; returns the run id at once.
 
     Problems found before the run starts (session not found, no permission) raise here.
     """
     run_id = _create(research_session_id, limits)
-    execute_in_background(SCOUT, run_id, llm=llm, **_inputs(research_session_id, max_proposals))
+    jobs.enqueue(SCOUT_JOB, run_id=run_id, llm=llm,
+                 params={"research_session_id": research_session_id, "max_proposals": max_proposals,
+                         "plan_first": False})
     return run_id
 
 
@@ -132,13 +135,25 @@ def start_research(research_session_id: int, *, max_proposals: int = MAX_PROPOSA
     """
     research_service.get_session(research_session_id)  # not found / no access: raise now
     run_id = _create(research_session_id, limits, goal_prefix="Plan and find sources for")
+    jobs.enqueue(SCOUT_JOB, run_id=run_id, llm=llm,
+                 params={"research_session_id": research_session_id, "max_proposals": max_proposals,
+                         "plan_first": True})
+    return run_id
 
-    def prepare() -> tuple[dict, dict]:
-        plan = research_service.latest_plan(research_session_id)
+
+SCOUT_JOB = "agent:scout"
+
+
+@jobs.handler(SCOUT_JOB)
+def _scout_job(ctx: jobs.JobContext) -> None:
+    """Runs when the job starts (possibly after a restart): the inputs reflect the session then."""
+    sid, run_id = ctx.params["research_session_id"], ctx.run_id
+    if ctx.params.get("plan_first"):
+        plan = research_service.latest_plan(sid)
         if plan is None or plan.review_status == PlanReviewStatus.REJECTED:
             record_note(run_id, "Drafting a research plan…", event="plan_started")
             try:
-                new = research_service.generate_plan(research_session_id, llm=llm)
+                new = research_service.generate_plan(sid, llm=ctx.llm)
                 record_note(run_id, f"Drafted research plan version {new.version}. It needs an editor's review.",
                             event="plan_ready", plan_version=new.version)
             except AIError as exc:
@@ -147,11 +162,7 @@ def start_research(research_session_id: int, *, max_proposals: int = MAX_PROPOSA
         else:
             record_note(run_id, f"Using research plan version {plan.version} ({plan.review_status}).",
                         event="plan_reused", plan_version=plan.version)
-        inputs = _inputs(research_session_id, max_proposals)
-        return inputs["variables"], inputs["scratch"]
-
-    execute_in_background(SCOUT, run_id, prepare=prepare, llm=llm)
-    return run_id
+    execute_run(SCOUT, run_id, llm=ctx.llm, **_inputs(sid, ctx.params.get("max_proposals", MAX_PROPOSALS)))
 
 
 def _create(research_session_id: int, limits: Limits | None, goal_prefix: str = "Find and propose sources for") -> int:
