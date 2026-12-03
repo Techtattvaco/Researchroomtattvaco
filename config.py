@@ -27,13 +27,18 @@ DEFAULT_SQLITE_FILENAME = "research_room.db"
 
 @dataclass(frozen=True)
 class AIProvider:
-    """An OpenAI-compatible endpoint. All providers use the same client and API shape."""
+    """An OpenAI-compatible endpoint, reached with the OpenAI SDK.
+
+    ``api`` is the request shape the endpoint supports: ``"responses"`` (the Responses API)
+    or ``"chat"`` (Chat Completions, for providers without the Responses API).
+    """
 
     key: str
     label: str
     base_url: str | None
     api_key_env: str
     model_env: str
+    api: str = "responses"
 
 
 AI_PROVIDERS: dict[str, AIProvider] = {
@@ -41,6 +46,11 @@ AI_PROVIDERS: dict[str, AIProvider] = {
     # Groq's OpenAI-compatible endpoint; Responses API + strict structured outputs
     # verified live on 2026-11-27 (see docs/reviews/milestone-03.md).
     "groq": AIProvider("groq", "Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", "GROQ_MODEL"),
+    # Google AI Studio (Gemini). Its OpenAI-compatible endpoint has no Responses API (404),
+    # so it uses Chat Completions. Strict tools, structured output and streaming verified
+    # live on 2026-12-03 with gemini-flash-lite-latest.
+    "google": AIProvider("google", "Google AI Studio", "https://generativelanguage.googleapis.com/v1beta/openai/",
+                         "GEMINI_API_KEY", "GEMINI_MODEL", api="chat"),
 }
 DEFAULT_AI_PROVIDER = "openai"
 

@@ -82,6 +82,33 @@ def test_groq_not_ready_with_only_openai_credentials(monkeypatch):
     assert not load_settings().ai_ready
 
 
+def test_google_provider_reads_its_own_key_and_model(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "Google")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-groq")
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-secret")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+    s = load_settings()
+    assert s.ai_provider == "google" and s.provider.label == "Google AI Studio"
+    assert s.ai_api_key == "gemini-test-secret" and s.ai_model == "gemini-flash-lite-latest"
+    assert s.provider.base_url == "https://generativelanguage.googleapis.com/v1beta/openai/"
+    assert s.provider.api == "chat" and s.ai_ready
+    assert "gemini-test-secret" not in repr(s)
+
+
+def test_google_not_ready_with_only_groq_credentials(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "google")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-groq")
+    monkeypatch.setenv("GROQ_MODEL", "m")
+    assert not load_settings().ai_ready
+
+
+def test_responses_providers_keep_the_responses_api(monkeypatch):
+    for key in ("openai", "groq"):
+        monkeypatch.setenv("AI_PROVIDER", key)
+        assert load_settings().provider.api == "responses"
+
+
 def test_unknown_provider_rejected(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "somecloud")
     with pytest.raises(ConfigurationError):

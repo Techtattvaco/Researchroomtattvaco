@@ -104,9 +104,12 @@ def build_default_client(settings: Settings | None = None) -> LLMClient:
     if not settings.ai_ready:
         provider = settings.provider
         raise AIConfigurationError(f"{provider.api_key_env} and {provider.model_env} must both be set")
-    from integrations.openai_client import OpenAIClient
+    if settings.provider.api == "chat":
+        from integrations.chat_client import ChatCompletionsClient as client_class
+    else:
+        from integrations.openai_client import OpenAIClient as client_class
 
-    return OpenAIClient(
+    return client_class(
         settings.ai_api_key,
         provider=settings.provider.key,
         base_url=settings.provider.base_url,

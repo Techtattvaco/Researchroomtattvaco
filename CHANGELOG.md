@@ -2,9 +2,12 @@
 
 All notable changes to Research Room are recorded here.
 
-## [Unreleased] — Automatic open-access full texts
+## [Unreleased] — Automatic open-access full texts; Google AI Studio provider
 
 ### Added
+- **Google AI Studio as an AI provider:** `AI_PROVIDER=google` with `GEMINI_API_KEY` and `GEMINI_MODEL`. Google's OpenAI-compatible endpoint has no Responses API, so a new client (`integrations/chat_client.py`) uses Chat Completions and translates the agents' conversation history. Gemini's thought signatures are sent back on each tool-calling turn. Thinking tokens are counted as output, so the daily budget and cost stay accurate. Every call still goes through `services/llm_service.py`. Groq and OpenAI are unchanged; switching provider is one setting.
+- **Live check on Google `gemini-flash-lite-latest`** (2026-12-03, throwaway database): research plan suite 5/5, Copilot suite 8/8, and a Scout run that searched, proposed 3 works from its own results and finished in 3 turns. Several larger Gemini models answered 503 "high demand" at the time, and `gemini-2.5-flash` has been retired (404).
+- **Tests:** 23 offline tests for the new client, provider settings and client choice. Python suite: 633 passed.
 - **Full texts fetched automatically:** when a source is registered (a Scout or Discovery proposal approved, or added by hand), a background job looks for a legitimate open-access copy (OpenAlex locations, arXiv, and Unpaywall when `UNPAYWALL_EMAIL` is set) and attaches it as a document through the normal upload path. The Reader can read it straight away. Only copies the catalogues list as open access are used.
 - **Safe downloads:** only http/https; every host, including redirects, must be a public internet address; size cap (`MAX_UPLOAD_MB`); timeouts; only real PDFs are accepted. Journal landing pages are followed to their PDF through the standard `citation_pdf_url` tag.
 - **Status on each source** in the Research Studio ("Full text attached", with the copy's origin and licence; "No open-access copy", with the reason), plus a **Find full text** / **Look again** button. Endpoint: `POST /research/sessions/{id}/sources/{source_id}/fulltext`.
