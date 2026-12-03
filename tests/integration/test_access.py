@@ -72,7 +72,7 @@ GUARDED = {
                              "recent_usage": "system.view", "today_usage": "system.view"},
     "services.registry_service": {"registry_entries": "system.view"},
     "services.workspace_service": {"admin_system_health": "system.view", "health_checks": "system.view"},
-    "services.user_service": {"add_user": "users.manage", "change_role": "users.manage",
+    "services.user_service": {"list_users": "users.manage", "add_user": "users.manage", "change_role": "users.manage",
                               "set_active": "users.manage", "audit_entries": "audit.view"},
     "services.proposal_service": {"propose_source": "research.write", "propose_evidence": "research.write",
                                   "propose_claim": "research.write", "propose_contradiction": "research.write",

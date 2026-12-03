@@ -30,6 +30,7 @@ from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from api.discovery import router as discovery_router
 from api.documents import router as documents_router
+from api.workspace import router as workspace_router
 from integrations.file_store import FileStoreError
 from config import get_settings
 from core.access import PERMISSIONS, Actor, PermissionDeniedError, acting_as
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
     _register_routes(app)
     app.include_router(documents_router)  # Phase 3: documents, evidence, Reader/Analyst, review inbox
     app.include_router(discovery_router)  # Phase 4: Discovery Feed and the nightly trigger
+    app.include_router(workspace_router)  # Phase 5: Writer, Ideation, dossier, Idea Lab, moved pages
     return app
 
 
