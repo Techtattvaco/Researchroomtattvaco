@@ -2,10 +2,10 @@
 
 - ``LocalFileStore``: a private folder on this machine (``STORAGE_DIR/documents``). Fine for
   development and a single server with a persistent disk. Hosted platforms such as
-  Streamlit Community Cloud and Render's free plan wipe it on restart.
+  Render's free plan wipe it on restart.
 - ``SupabaseFileStore``: a private Supabase Storage bucket, reached with the project's
-  secret key from the server only. Files survive restarts and redeploys, and every server
-  (Streamlit, API) sees the same files.
+  secret key from the server only. Files survive restarts and redeploys, and every API
+  instance sees the same files.
 
 Keys look like ``documents/<sha256>.<ext>``: content-addressed, so writing the same key twice
 is harmless and the uploaded filename is never used as a path.

@@ -1,9 +1,8 @@
 """Creative intelligence guards with a deliberately misbehaving fake model."""
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
-from config import PROJECT_ROOT, load_settings, reset_settings_cache
+from config import load_settings
 from core.database import session_scope
 from core.enums import CreativeStatus
 from core.models import AuditLog, Claim, IdeaClaim
@@ -147,38 +146,3 @@ def test_score_bands():
         "Strong development candidate", "Strong development candidate", "Promising", "Promising",
         "Further exploration required", "Further exploration required", "Limited current story potential",
         "Not scored"]
-
-
-# --- UI ----------------------------------------------------------------------------------
-
-def test_idea_lab_ui_generate_and_shortlist(ctx, monkeypatch):
-    sid, (sup, dis, uns), _ = ctx
-    out = IdeationOutput(concepts=[concept("Windward Ledger", [
-        StoryElement(text="Ships left in late August.", label="verified_fact", claim_ids=[sup]),
-        StoryElement(text="The guild ruled the port.", label="supported_interpretation", claim_ids=[dis])])])
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    reset_settings_cache()
-    monkeypatch.setattr("services.llm_service.build_default_client", lambda settings=None: Fake(out))
-
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "idea_lab.py"), default_timeout=30)
-    at.query_params["session"] = str(sid)
-    at.run()
-    assert not at.exception, at.exception
-    at.button(key="FormSubmitter:ideate-Generate creative directions").click().run()
-    assert not at.exception, at.exception
-    text = " ".join(m.value for m in at.markdown)
-    assert "Windward Ledger" in text and "AI-generated concept" in text
-    assert "shown as unverified claim" in text, "downgrade is explained to the user"
-    [idea] = idea_service.session_ideas(sid)
-    at.selectbox(key=f"cs_{idea.id}").set_value("shortlisted")
-    at.button(key=f"FormSubmitter:decide_{idea.id}-Save decision").click().run()
-    assert idea_service.idea_detail(idea.id).creative_status == "shortlisted"
-
-
-def test_idea_lab_generate_disabled_without_supported_claims(migrated_db):
-    sid = research_service.create_session(ResearchInput(title="Empty", research_question="Nothing verified yet?"))
-    at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "idea_lab.py"), default_timeout=30)
-    at.query_params["session"] = str(sid)
-    at.run()
-    assert not at.exception
-    assert at.button(key="FormSubmitter:ideate-Generate creative directions").disabled

@@ -6,8 +6,8 @@ have added that email first (or it is the configured bootstrap owner).
 
 Authentication modes (AUTH_MODE):
 - ``local``  development only: a single local owner identity, clearly labelled.
-- ``oidc``   Streamlit's built-in OpenID Connect sign-in (``st.login``); the
-  provider (Google, Microsoft, Okta, …) is configured in .streamlit/secrets.toml.
+- ``oidc``   real sign-in: the API verifies a Supabase Auth token (see ``api/auth.py``)
+  and resolves its email here with ``resolve_oidc_actor``.
 """
 
 from __future__ import annotations

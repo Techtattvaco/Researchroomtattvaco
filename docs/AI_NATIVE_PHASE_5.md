@@ -41,7 +41,8 @@ exist, plus web pages:
 
 </details>
 
-**Step 6: retire Streamlit.** Do this once step 5 is merged and the team has used the new app:
+**Step 6: retire Streamlit.** Done in 0.18.0: the link is gone, the code is removed (its last
+version is the git tag `streamlit-final`), and Streamlit Cloud is to be switched off. The plan was:
 - remove the "Classic app" link;
 - switch off the Streamlit Community Cloud app (your action);
 - archive or delete `app.py`, `app_pages/` and `ui/`, along with their tests.

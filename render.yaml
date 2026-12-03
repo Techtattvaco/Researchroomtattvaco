@@ -35,7 +35,7 @@ services:
         value: json
       - key: SUPABASE_URL          # https://<project-ref>.supabase.co
         sync: false
-      - key: DATABASE_URL          # same Supabase pooler URL the Streamlit app uses
+      - key: DATABASE_URL          # the Supabase pooler URL
         sync: false
       - key: GROQ_API_KEY
         sync: false

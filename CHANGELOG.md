@@ -2,7 +2,7 @@
 
 All notable changes to Research Room are recorded here.
 
-## [Unreleased] — Automatic open-access full texts; Google AI Studio provider
+## [Unreleased] — Google AI Studio provider and automatic fallback
 
 ### Added
 - **Google AI Studio as an AI provider:** `AI_PROVIDER=google` with `GEMINI_API_KEY` and `GEMINI_MODEL`. Google's OpenAI-compatible endpoint has no Responses API, so a new client (`integrations/chat_client.py`) uses Chat Completions and translates the agents' conversation history. Gemini's thought signatures are sent back on each tool-calling turn. Thinking tokens are counted as output, so the daily budget and cost stay accurate. Every call still goes through `services/llm_service.py`. Groq and OpenAI are unchanged; switching provider is one setting.
@@ -11,7 +11,40 @@ All notable changes to Research Room are recorded here.
 - **Agent runs can change provider mid-run.** Gemini rejects tool calls in history that have no thought signature (HTTP 400, verified live), so calls made by another provider get Google's documented placeholder. Gemini's field is removed before history is sent to a Responses API provider.
 - **Live check of fallback** (throwaway database): a Scout run went Google → Groq (simulated 503 on turn 2) → Google, and completed with 3 proposals from its own searches. All 5 calls were logged.
 - `render.yaml` now uses Google AI Studio first with Groq as the backup. `ops.check` shows the backup provider.
-- **Tests:** 47 offline tests for the new client, fallback, provider settings and client choice. Python suite: 657 passed.
+- **Tests:** 47 offline tests for the new client, fallback, provider settings and client choice. Python suite: 517 passed (after the Streamlit tests were removed in 0.18.0).
+
+## [0.18.0-dev] — 2026-12-03 — Streamlit retired
+
+The web app (Vercel) and API (Render) are now the whole product. The last version with the Streamlit app is the git tag `streamlit-final`.
+
+### Removed
+- **The Streamlit app:** `app.py`, `app_pages/`, `ui/`, `.streamlit/config.toml` and the Streamlit devcontainer.
+- **The "Classic app" link** in the web app's navigation, and the `NEXT_PUBLIC_CLASSIC_APP_URL` setting.
+- **Streamlit-only tests:** the page tests (`test_app_smoke.py`, `test_*_ui.py`, `test_components.py`, `test_status.py`, `test_demo.py`) and the page tests in `test_access.py` and `test_idea_service.py`. The rules those pages enforced are still covered by the service, API and browser tests.
+- **Dependencies:** `streamlit` and `Authlib` (used only by Streamlit's sign-in), and the 17 packages only they pulled in (among them pandas, pyarrow and altair).
+
+### Changed
+- **The container image** (`Dockerfile`, `ops/entrypoint.sh`) now runs the API on port 8000, with its health check on `/api/v1/health`. Render doesn't use the image, so the live API is unaffected.
+- **`ops.check`** checks that the API can verify sign-in tokens (`SUPABASE_URL`). It no longer looks for `.streamlit/secrets.toml` and Authlib.
+- **`config.py`** no longer reads Streamlit secrets. Settings come only from environment variables or `.env`.
+- **CI** runs pyflakes on the remaining app folders.
+- **Docs:**
+  - The README, `docs/DEPLOYMENT.md` and `docs/DEPLOY_WEB_AND_API.md` describe the web app and API.
+  - `docs/SECURITY_REVIEW.md` has a note on which of its findings are now historical.
+  - `docs/TASK_TRACKER.md` lists the AI-native phases.
+
+### Fixed
+- **Document uploads would have broken without Streamlit:** `python-multipart`, which FastAPI needs for uploads, was installed only because Streamlit depended on it. It is now a direct dependency.
+- **Wrong test count in 0.17.0:** that entry listed 20 browser tests; there are 19.
+
+### Tests
+- **Python suite:** 470 passed, run in a fresh environment without Streamlit installed and rebased onto the automatic full-text change.
+- **Web:** type check, lint and production build pass.
+- **Browser tests:** 19 passed.
+
+## [Unreleased] — Automatic open-access full texts
+
+### Added
 - **Full texts fetched automatically:** when a source is registered (a Scout or Discovery proposal approved, or added by hand), a background job looks for a legitimate open-access copy (OpenAlex locations, arXiv, and Unpaywall when `UNPAYWALL_EMAIL` is set) and attaches it as a document through the normal upload path. The Reader can read it straight away. Only copies the catalogues list as open access are used.
 - **Safe downloads:** only http/https; every host, including redirects, must be a public internet address; size cap (`MAX_UPLOAD_MB`); timeouts; only real PDFs are accepted. Journal landing pages are followed to their PDF through the standard `citation_pdf_url` tag.
 - **Status on each source** in the Research Studio ("Full text attached", with the copy's origin and licence; "No open-access copy", with the reason), plus a **Find full text** / **Look again** button. Endpoint: `POST /research/sessions/{id}/sources/{source_id}/fulltext`.

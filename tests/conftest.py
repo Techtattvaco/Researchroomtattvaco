@@ -100,8 +100,6 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ite
     for var in CONFIG_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("config.load_dotenv", lambda *a, **k: False)
-    # Never let tests read real Streamlit secrets (they could point at a real database).
-    monkeypatch.setattr("config._load_streamlit_secrets", lambda: None)
 
     database_url = _postgres_test_url() or f"sqlite:///{tmp_path / 'test.db'}"
     if database_url.startswith("postgresql"):

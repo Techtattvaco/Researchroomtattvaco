@@ -83,7 +83,7 @@ class Settings:
     openalex_api_key: str | None = None
     max_upload_mb: int = 25
     log_format: str = "text"
-    # Authentication: "local" (development only) or "oidc" (Streamlit sign-in; required in production).
+    # Authentication: "local" (development only) or "oidc" (Supabase Auth sign-in tokens; required in production).
     auth_mode: str = "local"
     local_user_email: str = "local-owner@research-room.local"
     # First sign-in with this email becomes owner when no owner exists yet (oidc mode).
@@ -193,25 +193,8 @@ def _env(name: str) -> str | None:
     return os.getenv(name, "").strip() or None
 
 
-def _load_streamlit_secrets() -> None:
-    """Promote top-level Streamlit secrets to environment variables.
-
-    Hosted platforms (e.g. Streamlit Community Cloud) supply configuration as
-    secrets, not a .env file. Streamlit copies top-level secrets into os.environ
-    when it parses them, but that can happen after this module first reads
-    settings; loading them explicitly removes the timing dependency.
-    """
-    try:
-        from streamlit.runtime.secrets import secrets_singleton
-
-        secrets_singleton.load_if_toml_exists()
-    except Exception:  # Streamlit absent or no secrets: environment / .env only
-        pass
-
-
 def load_settings(env_file: Path | None = None) -> Settings:
     """Build settings from the environment. Raises ConfigurationError on bad values."""
-    _load_streamlit_secrets()
     load_dotenv(env_file or PROJECT_ROOT / ".env", override=False)
 
     app_env = os.getenv("APP_ENV", "development").strip().lower()
