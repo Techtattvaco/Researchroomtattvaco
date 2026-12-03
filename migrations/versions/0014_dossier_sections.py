@@ -1,19 +1,17 @@
 """AI-native Phase 5: Writer agent proposals for dossier sections.
 
 Revision ID: 0014
-Revises: 0012
+Revises: 0013
 Create Date: 2026-12-02
 
 Widens the allowed values of ``agent_proposals.kind`` with 'dossier_section'. Additive: older
 code never writes it, so the database can be upgraded before the code is deployed.
-
-Merge note: Phase 4 adds revision 0013. When both are on main, ``down_revision`` must be "0013".
 """
 
 from alembic import op
 
 revision = "0014"
-down_revision = "0012"
+down_revision = "0013"
 branch_labels = None
 depends_on = None
 
