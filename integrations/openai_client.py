@@ -142,10 +142,21 @@ class OpenAIClient:
                       "parameters": t.parameters, "strict": True} for t in tools]
         started = time.perf_counter()
         with _translate_errors():
-            response = self._client.responses.create(
-                model=model, instructions=instructions, input=[_responses_item(i) for i in input_items],
-                tools=tool_defs, store=False, **kwargs,
-            )
+            attempt = 0
+            while True:
+                try:
+                    response = self._client.responses.create(
+                        model=model, instructions=instructions, input=[_responses_item(i) for i in input_items],
+                        tools=tool_defs, store=False, **kwargs,
+                    )
+                    break
+                except openai.BadRequestError as exc:
+                    # Groq rejects a turn whose tool call the model got malformed (code tool_use_failed);
+                    # a re-sample usually succeeds, as with structured output.
+                    if attempt < GENERATION_RETRIES and _is_tool_call_failure(exc):
+                        attempt += 1
+                        continue
+                    raise
         latency_ms = int((time.perf_counter() - started) * 1000)
         if getattr(response, "status", None) == "incomplete":
             raise AIResponseError("Response was incomplete")
@@ -258,6 +269,17 @@ def _translate_errors():
 # usually succeeds), unlike other 400s, so it gets a bounded retry.
 GENERATION_RETRY_CODES = {"json_validate_failed"}
 GENERATION_RETRIES = 1
+
+
+TOOL_CALL_RETRY_CODES = {"tool_use_failed"}
+
+
+def _is_tool_call_failure(exc: Exception) -> bool:
+    message = str(getattr(exc, "message", "")).lower()
+    return isinstance(exc, openai.BadRequestError) and (
+        getattr(exc, "code", None) in TOOL_CALL_RETRY_CODES
+        or "failed to call a function" in message or "tool call validation failed" in message
+    )
 
 
 def _is_generation_failure(exc: Exception) -> bool:

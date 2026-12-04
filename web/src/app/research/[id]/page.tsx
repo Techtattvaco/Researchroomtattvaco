@@ -7,6 +7,7 @@ import {
   apiGet,
   getMe,
   type PlanView,
+  type ResearchBrief,
   type Proposal,
   type RunView,
   type SessionDetail,
@@ -15,6 +16,8 @@ import {
 import { PlanActions } from "./plan-actions";
 import { ProposalActions } from "./proposal-actions";
 import { FullTextStatus } from "@/components/fulltext-status";
+import { ResearchBriefView } from "@/components/research-brief";
+import { DeepResearchPanel } from "./deep-research-panel";
 import { ScoutPanel } from "./scout-panel";
 
 type Params = Promise<{ id: string }>;
@@ -40,12 +43,13 @@ async function Studio({ params }: { params: Params }) {
   if (!/^\d+$/.test(id)) notFound();
   const sid = Number(id);
 
-  const [me, detail, sources, proposals, runs] = await Promise.all([
+  const [me, detail, sources, proposals, runs, briefs] = await Promise.all([
     getMe(),
     apiGet<{ session: SessionDetail; plan: PlanView | null }>(`/research/sessions/${sid}`),
     apiGet<SessionSource[]>(`/research/sessions/${sid}/sources`),
     apiGet<Proposal[]>(`/research/sessions/${sid}/proposals`),
     apiGet<RunView[]>(`/agent-runs?session_id=${sid}`),
+    apiGet<ResearchBrief[]>(`/research/sessions/${sid}/briefs`),
   ]);
   if (!detail.ok) {
     if (detail.error.status === 404) notFound();
@@ -54,7 +58,11 @@ async function Studio({ params }: { params: Params }) {
   const { session, plan } = detail.data;
   const can = (p: string) => me.ok && me.data.permissions.includes(p);
   const runList = runs.ok ? runs.data : [];
-  const active = runList.find((r) => ACTIVE.has(r.status));
+  // Deep research runs its own Scout and Reader: those child runs show on its timeline, not here.
+  const deepRuns = runList.filter((r) => r.agent === "deep_research");
+  const scoutRuns = runList.filter((r) => r.agent === "scout" && !r.goal.startsWith("Deep research"));
+  const active = scoutRuns.find((r) => ACTIVE.has(r.status));
+  const latestBrief = briefs.ok ? briefs.data[0] : undefined;
   // Quotes, claims and contradictions are reviewed in the Evidence Centre; sources here.
   const sourceProposals = proposals.ok ? proposals.data.filter((p) => (p as { kind?: string }).kind === "source") : [];
   const unreviewed = sourceProposals.filter((p) => p.status === "unreviewed");
@@ -86,6 +94,21 @@ async function Studio({ params }: { params: Params }) {
         {session.project_title && <Meta label="Project" value={session.project_title} />}
       </dl>
 
+      <Section title="Deep research">
+        <DeepResearchPanel
+          sessionId={sid}
+          canRun={can("research.write")}
+          activeRunId={deepRuns.find((r) => ACTIVE.has(r.status))?.id ?? null}
+          lastRun={deepRuns.find((r) => !ACTIVE.has(r.status)) ?? null}
+        />
+      </Section>
+
+      {latestBrief && (
+        <Section title="Research brief">
+          <ResearchBriefView brief={latestBrief} />
+        </Section>
+      )}
+
       <Section
         title="Research plan"
         action={
@@ -101,12 +124,12 @@ async function Studio({ params }: { params: Params }) {
         {plan ? <PlanBody plan={plan} /> : <Empty>No plan yet. Generate one here, or click Run research below to draft one and search in one go.</Empty>}
       </Section>
 
-      <Section title="Run research">
+      <Section title="Find sources only">
         <ScoutPanel
           sessionId={sid}
           canRun={can("research.write")}
           activeRunId={active?.id ?? null}
-          lastRun={runList.find((r) => !ACTIVE.has(r.status)) ?? null}
+          lastRun={scoutRuns.find((r) => !ACTIVE.has(r.status)) ?? null}
         />
       </Section>
 

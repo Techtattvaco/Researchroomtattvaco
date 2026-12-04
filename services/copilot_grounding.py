@@ -3,7 +3,7 @@
 
 - The answer text is split into sentences (one per line is asked for; several sentences on a
   line are split too, without breaking on initials or abbreviations such as "c." or "p.").
-- Citation markers are ``[E14]`` (evidence) and ``[C7]`` (claim); ``[E3, E5]`` and ``[E3][C7]``
+- Citation markers are ``[E14]`` (evidence), ``[C7]`` (claim) and ``[Q3]`` (a quote in a research brief); ``[E3, E5]`` and ``[E3][C7]``
   also work. A marker placed after the full stop ("… 1852. [E3]") belongs to that sentence.
 - A sentence is kept when it cites at least one record that was actually given to the model
   this turn. Markers for other ids are dropped (the model may not invent records). A sentence
@@ -21,9 +21,9 @@ from dataclasses import dataclass
 
 CITED, NOT_FOUND, REMOVED = "cited", "not_found", "removed"
 
-_GROUP = re.compile(r"\[\s*[EC]\s*\d+(?:\s*[,;]\s*(?:[EC]\s*)?\d+)*\s*\]", re.IGNORECASE)
-_LEADING_GROUPS = re.compile(r"^(?:\s*\[\s*[EC]\s*\d+(?:\s*[,;]\s*(?:[EC]\s*)?\d+)*\s*\])+", re.IGNORECASE)
-_MARKER = re.compile(r"([EC])?\s*(\d+)", re.IGNORECASE)
+_GROUP = re.compile(r"\[\s*[ECQ]\s*\d+(?:\s*[,;]\s*(?:[ECQ]\s*)?\d+)*\s*\]", re.IGNORECASE)
+_LEADING_GROUPS = re.compile(r"^(?:\s*\[\s*[ECQ]\s*\d+(?:\s*[,;]\s*(?:[ECQ]\s*)?\d+)*\s*\])+", re.IGNORECASE)
+_MARKER = re.compile(r"([ECQ])?\s*(\d+)", re.IGNORECASE)
 _BOUNDARY = re.compile(r"[.!?]+[\"”’')\]]*(?=\s)")
 _WORD_BEFORE = re.compile(r"([A-Za-z.]+)$")
 _LIST_MARKER = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")

@@ -437,3 +437,26 @@ export type SearchIndexStatus = {
   indexed: Record<string, number>;
   totals: Record<string, number>;
 };
+
+// --- Deep research ---
+
+export type BriefQuote = {
+  key: string;
+  proposal_id: number;
+  excerpt: string;
+  source_title: string | null;
+  source_id: number | null;
+  locator: string | null;
+  status: "unreviewed" | "approved" | "rejected";
+};
+
+export type ResearchBrief = {
+  id: number;
+  research_session_id: number;
+  run_id: number | null;
+  title: string;
+  sections: { heading: string; sentences: { text: string; citations: string[]; status: "cited" | "not_found" }[] }[];
+  quotes: Record<string, BriefQuote>;
+  removed: number;
+  created_at: string;
+};

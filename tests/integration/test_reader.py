@@ -123,8 +123,19 @@ def test_search_misses_get_a_hint_and_limits_are_enforced(ai, session_with_doc, 
         [FINISH],
     ])
     outputs = [i["output"] for i in client.requests[-1]["input_items"] if i.get("type") == "function_call_output"]
-    assert "Try fewer words" in outputs[0]
+    assert "Try other words" in outputs[0]
     assert "Search limit reached" in outputs[1]
+
+
+def test_search_falls_back_to_passages_with_most_of_the_words(ai, session_with_doc):
+    """A long document rarely has a passage with every word of a query: the closest ones still come back."""
+    from services import document_service
+
+    sid, _, _ = session_with_doc
+    exact = document_service.search_session_passages(sid, "August monsoon")
+    partial = document_service.search_session_passages(sid, "August elephants cyclones")
+    assert exact and partial and partial[0].chunk_id == exact[0].chunk_id
+    assert document_service.search_session_passages(sid, "elephants cyclones") == []
 
 
 def test_reader_needs_documents_and_runs_in_the_background(ai, migrated_db, session_with_doc):

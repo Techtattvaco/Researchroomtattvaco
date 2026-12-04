@@ -65,7 +65,8 @@ test("researcher: upload → Reader quotes (live) → approve → Analyst claim 
   // The other Scout proposal is still waiting in the review inbox.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Review" }).click();
   await expect(page.getByRole("heading", { name: "Review inbox" })).toBeVisible();
-  const scout = page.getByRole("listitem").filter({ hasText: "Winds of Commerce in the Indian Ocean" });
+  // (Filtered to this session: other journeys leave items about the same works in the inbox.)
+  const scout = page.getByRole("listitem").filter({ hasText: "Winds of Commerce in the Indian Ocean" }).filter({ hasText: title });
   await expect(scout.first()).toBeVisible();
   await expect(scout.first().getByRole("link", { name: title })).toBeVisible();
 });

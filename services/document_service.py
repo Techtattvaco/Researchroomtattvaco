@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from config import get_settings
 from core.database import session_scope
@@ -34,7 +34,7 @@ from core.access import requires
 from integrations.documents.extract import MIME, ExtractionError, UnsupportedFileError, detect_type, extract
 from integrations.file_store import FileNotStored, FileStoreError, get_file_store
 from repositories import audit_repository as audit
-from repositories.search_utils import match_all_terms
+from repositories.search_utils import ESCAPE, like_pattern, match_all_terms, terms_of
 from schemas.evidence import MAX_EXCERPT_CHARS, EvidenceInput
 from services import evidence_service
 from services.evidence_service import RuleViolation
@@ -273,9 +273,17 @@ def session_passage(research_session_id: int, chunk_id: int) -> SessionPassage:
                               c.page_label, c.section_reference)
 
 
+PARTIAL_CANDIDATES = 400  # passages scored when no passage contains every word
+
+
 def search_session_passages(research_session_id: int, query: str, document_id: int | None = None,
                             limit: int = 5) -> list[SessionPassage]:
-    """Keyword search (all terms) over passages of this session's documents."""
+    """Keyword search over passages of this session's documents: passages containing every word
+    first; then, to fill the results, passages containing the most of the words (a long document
+    rarely has a passage with all of a researcher's words)."""
+    terms = terms_of(query)
+    if not terms:
+        return []
     with session_scope() as s:
         stmt = (select(DocumentChunk, Document, Source.title)
                 .join(Document, Document.id == DocumentChunk.document_id)
@@ -284,10 +292,20 @@ def search_session_passages(research_session_id: int, query: str, document_id: i
                 .where(SessionSource.research_session_id == research_session_id))
         if document_id is not None:
             stmt = stmt.where(Document.id == document_id)
-        cond = match_all_terms([DocumentChunk.text_content], query)
-        if cond is None:
-            return []
-        rows = s.execute(stmt.where(cond).order_by(Document.id, DocumentChunk.chunk_index).limit(limit)).all()
+        rows = list(s.execute(stmt.where(match_all_terms([DocumentChunk.text_content], query))
+                              .order_by(Document.id, DocumentChunk.chunk_index).limit(limit)).all())
+        if len(rows) < limit and len(terms) > 1:
+            have = {c.id for c, _, _ in rows}
+            any_term = or_(*[DocumentChunk.text_content.ilike(like_pattern(t), escape=ESCAPE) for t in terms])
+            candidates = s.execute(stmt.where(any_term).limit(PARTIAL_CANDIDATES)).all()
+            scored = []
+            for c, d, t in candidates:
+                if c.id in have:
+                    continue
+                text = c.text_content.lower()
+                scored.append((sum(1 for term in terms if term.lower() in text), -c.chunk_index, (c, d, t)))
+            scored.sort(key=lambda x: (-x[0], -x[1]))
+            rows += [row for _, _, row in scored[:limit - len(rows)]]
         return [SessionPassage(c.id, d.id, d.source_id, t, d.filename, c.text_content, c.page_number,
                                c.page_label, c.section_reference) for c, d, t in rows]
 

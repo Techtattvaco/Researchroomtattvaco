@@ -31,9 +31,17 @@
     "version": 1,
     "sha256": "657a24082e05b6e5844b6e38f59c21255782c6c5ffc8bdf4213d38124030a6d1"
   },
-  "reader_agent": {
+  "quote_extraction": {
     "version": 1,
-    "sha256": "d6b99523f38654761f35ae8b1d39a3c87982ba7be1eadcca0dc2fbaed5ef6239"
+    "sha256": "08e265c83e5cc0e7f01b9b6c104309f8c5eb23bb05903657453ff7d1d6dd2c5a"
+  },
+  "reader_agent": {
+    "version": 2,
+    "sha256": "bd42459bf22adbfd081cc60bfb56e32d6b6e227922b7c9cf911e477ffd4ebab5"
+  },
+  "research_brief": {
+    "version": 1,
+    "sha256": "5e3e3af1050aa4a2cb65d33a389f38540242e5c0f784f1ce2d979bc2a951693d"
   },
   "research_plan": {
     "version": 1,

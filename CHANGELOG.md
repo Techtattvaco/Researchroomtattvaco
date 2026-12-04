@@ -2,6 +2,23 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Deep research
+
+### Added
+- **Deep research:** one click in the Research Studio runs a durable background pipeline, with every stage on one live timeline:
+  1. plan;
+  2. the Scout finds open-access sources, accepted automatically with a note saying so;
+  3. their full texts are downloaded;
+  4. code picks the most relevant passages and a structured call copies exact quotes, each checked word for word, as unreviewed evidence proposals;
+  5. a **research brief** is written in which every sentence cites a quote or says "Not found in the sources read". Uncited sentences are removed in code.
+- **The brief in the Research Studio:** sections with quote chips; each quote shown with its source, page and current review status; a link to the review inbox. Endpoints: `POST /research/sessions/{id}/agents/deep` and `GET /research/sessions/{id}/briefs`.
+- **Prompts** `research_brief` v1 and `quote_extraction` v1. **Migration 0017:** `research_briefs` (row-level security on PostgreSQL). Additive.
+
+### Changed
+- **Passage search** (Reader and Deep research): when no passage contains every word, the passages containing the most of the words are returned instead of nothing.
+- **Reader prompt** v2: describes the new search, and asks the Reader to quote as soon as it has read a relevant passage.
+- **Malformed tool calls** rejected by the provider (`tool_use_failed`) are retried once, as malformed structured output already was.
+- The live progress stream judges a run "cut off" by its latest activity, not its start time, so long runs keep streaming.
 ## [Unreleased] — Google AI Studio provider and automatic fallback
 
 ### Added

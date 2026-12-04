@@ -91,6 +91,12 @@ class ScriptedModel:
 
     def generate_structured(self, *, schema, **kwargs):
         time.sleep(TURN_DELAY)
+        if schema.__name__ == "QuoteExtraction":  # Deep research: copy the sailing-month sentence where it appears
+            quote = "Ships probably left the port in late August"
+            ids = [int(i) for i, text in re.findall(r"\[passage_id (\d+)\][^\n]*\n([^\[]*)", kwargs["input_text"])
+                   if quote in text]
+            data = {"quotes": [{"passage_id": i, "quote": quote, "reason": "Gives the sailing month."} for i in ids]}
+            return LLMResult(schema.model_validate(data), "fake-model", "e2e", LLMUsage(900, 100, 1000), 5)
         if schema.__name__ == "ClaimExtractionOutput":  # "Suggest claims": one real, one with an invented basis
             data = {"claims": [
                 {"claim_text": "Ships probably left in late August.", "claim_type": "factual", "is_opinion": False,
@@ -128,17 +134,23 @@ class ScriptedModel:
 
     @staticmethod
     def _discovery(input_items, outputs) -> list[ToolCall]:
-        """Search, then propose one new source (for the first listed session) and one subject idea."""
+        """Search, then propose one new source and one subject idea. Like a real model, when the work is
+        already registered to a session, it proposes it for the next listed session instead."""
+        sessions = [int(x) for x in re.findall(r"session_id (\d+)", input_items[0]["content"])]
         if not outputs:
             return [ToolCall("d1", "search_recent", json.dumps({"query": "monsoon pepper trade"}))]
         if len(outputs) == 1:
-            session = int(re.search(r"session_id (\d+)", input_items[0]["content"]).group(1))
-            return [ToolCall("d2", "propose_source", json.dumps({"source_id": "W1", "session_id": session,
+            return [ToolCall("d2", "propose_source", json.dumps({"source_id": "W1", "session_id": sessions[0],
                                                                  "reason": "A recent study of the pepper trade."})),
                     ToolCall("d3", "propose_subject", json.dumps({
                         "title": "Reading the Monsoon Winds",
                         "logline": "How Malabar pilots timed their voyages to the monsoon, told through new research.",
                         "source_ids": ["W1", "W2"], "reason": "Vivid characters and a clear seasonal clock."}))]
+        source_results = [outputs[1], *outputs[3:]]  # every propose_source result, in order
+        if "already known" in json.dumps(source_results[-1]) and len(source_results) < len(sessions):
+            return [ToolCall(f"d2r{len(source_results)}", "propose_source", json.dumps({
+                "source_id": "W1", "session_id": sessions[len(source_results)],
+                "reason": "A recent study of the pepper trade."}))]
         return [ToolCall("d4", "finish", json.dumps({"summary": "Proposed one new source and one subject idea.",
                                                      "queries_tried": ["monsoon pepper trade"], "gaps": []}))]
 
@@ -212,10 +224,15 @@ class ScriptedModel:
 
     def stream_text(self, *, input_items, **kwargs):
         prompt = input_items[0]["content"]
-        first = re.search(r"\[(E\d+)\]", prompt)
-        cite = f" [{first.group(1)}]" if first else ""
-        answer = (f"Pepper ships left Calicut with the late August monsoon{cite}.\n{UNCITED_SENTENCE}\n"
-                  "Not found in this session's evidence: how long the return voyage took.")
+        quote = re.search(r"\[(Q\d+)\]", prompt)
+        if quote:  # a Deep research brief
+            answer = (f"## Sailing season\nShips left the port in late August [{quote.group(1)}].\n{UNCITED_SENTENCE}\n"
+                      "## Gaps\nNot found in the sources read: how long the return voyage took.")
+        else:  # the Copilot
+            first = re.search(r"\[(E\d+)\]", prompt)
+            cite = f" [{first.group(1)}]" if first else ""
+            answer = (f"Pepper ships left Calicut with the late August monsoon{cite}.\n{UNCITED_SENTENCE}\n"
+                      "Not found in this session's evidence: how long the return voyage took.")
         time.sleep(TURN_DELAY)
         for i in range(0, len(answer), 6):
             time.sleep(0.02)
@@ -228,9 +245,11 @@ def _catalogue():
 
     works = (
         SourceCandidate(provider="openalex", external_id="W1", title="Pepper and the Monsoon: Malabar Trade",
-                        publication_year=1998, authors=("A. Historian",), cited_by_count=40),
+                        publication_year=1998, authors=("A. Historian",), cited_by_count=40,
+                        is_open_access=True),
         SourceCandidate(provider="openalex", external_id="W2", title="Winds of Commerce in the Indian Ocean",
-                        publication_year=2004, authors=("B. Scholar",), cited_by_count=25),
+                        publication_year=2004, authors=("B. Scholar",), cited_by_count=25,
+                        is_open_access=True),
     )
 
     class Catalogue:
