@@ -19,7 +19,8 @@ EXPECTED_TABLES = {
 
 
 def _include_object(obj, name, type_, reflected, compare_to):
-    return not (type_ == "index" and name and name.startswith("ix_trgm_"))
+    # PostgreSQL-only raw-SQL indexes (migrations 0009 and 0015), as in migrations/env.py.
+    return not (type_ == "index" and name and (name.startswith("ix_trgm_") or name == "ix_embeddings_vector"))
 
 
 def test_upgrade_creates_all_tables(migrated_db):

@@ -19,10 +19,10 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import to_jsonable_python
 
 from agents import deep_research, runtime
 from agents.scout import run_scout, start_research
@@ -72,7 +72,9 @@ def _is_stale(view: runtime.RunView) -> bool:
 
 
 def _sse(event: str, data) -> str:
-    return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data))}\n\n"
+    # Pydantic's encoder, as the JSON endpoints use: a timestamp reads the same here as in
+    # GET /agent-runs/{id} ("...Z" for UTC on PostgreSQL), so clients can compare them.
+    return f"event: {event}\ndata: {json.dumps(to_jsonable_python(data))}\n\n"
 
 
 @asynccontextmanager
@@ -346,7 +348,7 @@ def _register_routes(app: FastAPI) -> None:
                     if step.seq > sent_seq:
                         sent_seq = step.seq
                         yield _sse("step", step)
-                run_part = {k: v for k, v in jsonable_encoder(view).items() if k != "steps"}
+                run_part = {k: v for k, v in to_jsonable_python(view).items() if k != "steps"}
                 if run_part != last_run:
                     last_run = run_part
                     yield _sse("run", run_part)

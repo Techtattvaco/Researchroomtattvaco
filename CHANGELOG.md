@@ -2,6 +2,22 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Software factory
+
+### Added
+- **Software factory** (`docs/SOFTWARE_FACTORY.md`). Claude works in GitHub Actions; people choose what to build and what to merge:
+  - `claude-planner.yml`: every Monday, proposes up to 3 issues labelled `agent-proposed`.
+  - `claude-backlog.yml`: on weekdays, builds the oldest `agent-ready` issue on `claude/issue-<n>` and opens a pull request. It never has more than 2 open at once, and it asks on the issue when a decision is needed.
+  - `claude-review.yml`: reviews every pull request against CLAUDE.md (comments only), and fixes failing checks on `claude/` branches (2 attempts, then it asks a person).
+  - `claude.yml`: `@claude` in an issue or a comment hands Claude a task.
+  - Dependabot: grouped weekly updates for Python and the web app.
+- **CLAUDE.md**: the rules coding agents must follow.
+- **CI runs the suite on PostgreSQL** with pgvector, set up like Supabase (`extensions` schema on the search path).
+
+### Fixed
+- The live progress stream wrote timestamps as `+00:00` while `GET /agent-runs/{id}` wrote `Z`, so on PostgreSQL the two disagreed. The stream now uses the same encoder.
+- The schema drift check (and Alembic autogenerate) now ignore the pgvector index `ix_embeddings_vector`, as they already ignored the trigram indexes. On PostgreSQL the check reported false drift.
+
 ## [Unreleased] — Deep research
 
 ### Added
