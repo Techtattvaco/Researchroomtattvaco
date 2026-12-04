@@ -91,6 +91,11 @@ class ScriptedModel:
 
     def generate_structured(self, *, schema, **kwargs):
         time.sleep(TURN_DELAY)
+        if schema.__name__ == "BriefSupportCheck":  # Deep research: the overreaching sentence isn't supported
+            checks = [{"sentence": int(n), "assessment": "insufficient" if "every merchant" in text else "supports",
+                       "rationale": "The quote only gives the sailing month." if "every merchant" in text else "Stated in the quote."}
+                      for n, text in re.findall(r"Sentence (\d+): ([^\n]*)", kwargs["input_text"])]
+            return LLMResult(schema.model_validate({"checks": checks}), "fake-model", "e2e", LLMUsage(500, 80, 580), 5)
         if schema.__name__ == "QuoteExtraction":  # Deep research: copy the sailing-month sentence where it appears
             quote = "Ships probably left the port in late August"
             ids = [int(i) for i, text in re.findall(r"\[passage_id (\d+)\][^\n]*\n([^\[]*)", kwargs["input_text"])
@@ -226,7 +231,8 @@ class ScriptedModel:
         prompt = input_items[0]["content"]
         quote = re.search(r"\[(Q\d+)\]", prompt)
         if quote:  # a Deep research brief
-            answer = (f"## Sailing season\nShips left the port in late August [{quote.group(1)}].\n{UNCITED_SENTENCE}\n"
+            answer = (f"## Sailing season\nShips left the port in late August [{quote.group(1)}].\n"
+                      f"The monsoon decided every merchant's fortune [{quote.group(1)}].\n{UNCITED_SENTENCE}\n"
                       "## Gaps\nNot found in the sources read: how long the return voyage took.")
         else:  # the Copilot
             first = re.search(r"\[(E\d+)\]", prompt)

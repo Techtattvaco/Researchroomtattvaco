@@ -13,7 +13,7 @@ A brief is a draft: its quotes are unreviewed until a person approves them in th
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import select
@@ -40,10 +40,12 @@ class BriefView:
     research_session_id: int
     run_id: int | None
     title: str
-    sections: list[dict]   # [{"heading": str, "sentences": [{"text", "citations", "status"}]}]
+    sections: list[dict]   # [{"heading": str, "sentences": [{"text", "citations", "status", "support", "support_note"}]}]
     quotes: dict[str, dict]
     removed: int
     created_at: datetime
+    unsupported: list[dict] = field(default_factory=list)  # sentences the support check removed, with why
+    support_check: str = "not_run"   # "done", "partial" (some sentences unchecked), "unavailable", "not_run"
 
 
 def quotes_from_run(run_id: int) -> list[AgentProposal]:
@@ -68,6 +70,73 @@ def _plan_text(research_session_id: int) -> str:
     items = [*(plan.plan.get("objectives") or []), *(plan.plan.get("supporting_questions") or [])]
     return "\n".join(f"- {i if isinstance(i, str) else ' '.join(str(v) for v in dict(i).values())}" for i in items[:12]) \
         or "(no objectives listed)"
+
+
+CHECK_BATCH = 8           # sentences judged per call
+KEEP = {"supports", "partially_supports"}
+
+
+def support_check(sections: list[dict], quotes: dict[str, dict], research_session_id: int,
+                  llm: LLMService) -> tuple[list[dict], list[dict], str]:
+    """Judge every cited sentence against the exact quotes it cites (prompt ``brief_support_check``).
+
+    Returns (sections, unsupported, status). Sentences the quotes don't support (contradicts or
+    insufficient) are removed from the sections and returned in ``unsupported`` with the reason.
+    Partly supported ones stay, labelled. A sentence the check couldn't judge stays, marked
+    "unchecked", and the status says so: a brief never claims a check that didn't happen.
+    """
+    from core.exceptions import AIError
+    from prompts.brief_support_check import BRIEF_SUPPORT_CHECK
+
+    cited = [(si, ti, s) for si, sec in enumerate(sections) for ti, s in enumerate(sec["sentences"])
+             if s["status"] == "cited"]
+    for _, _, s in cited:
+        s["support"], s["support_note"] = "unchecked", None
+    verdicts: dict[int, tuple[str, str]] = {}
+    failed = False
+    for start in range(0, len(cited), CHECK_BATCH):
+        batch = list(enumerate(cited[start:start + CHECK_BATCH], start=start + 1))
+        listing = "\n\n".join(
+            f"Sentence {n}: {s['text']}\n" + "\n".join(
+                f"  Quote [{k}]: \"{quotes[k]['excerpt']}\" ({(quotes[k]['source_title'] or '')[:100]}; "
+                f"{quotes[k]['locator'] or 'no locator'})" for k in s["citations"] if k in quotes)
+            for n, (_, _, s) in batch)
+        try:
+            out = llm.run(BRIEF_SUPPORT_CHECK, operation="deep_research:support_check",
+                          research_session_id=research_session_id, sentences=listing).output
+        except AIError as exc:
+            log.warning("brief support check unavailable: %s", exc.__class__.__name__)
+            failed = True
+            continue
+        wanted = {n for n, _ in batch}
+        for c in out.checks:
+            if c.sentence in wanted:
+                verdicts[c.sentence] = (c.assessment, c.rationale.strip())
+    unsupported, drop = [], set()
+    for n, (si, ti, s) in enumerate(cited, start=1):
+        if n not in verdicts:
+            continue
+        assessment, rationale = verdicts[n]
+        if assessment in KEEP:
+            s["support"], s["support_note"] = assessment, (rationale if assessment == "partially_supports" else None)
+        else:
+            drop.add((si, ti))
+            unsupported.append({"section": sections[si]["heading"], "text": s["text"], "citations": s["citations"],
+                                "assessment": assessment, "reason": rationale})
+    kept = [{"heading": sec["heading"],
+             "sentences": [s for ti, s in enumerate(sec["sentences"]) if (si, ti) not in drop]}
+            for si, sec in enumerate(sections)]
+    kept = [sec for sec in kept if sec["sentences"]]
+    if not cited:
+        status = "not_run"
+    elif len(verdicts) == len(cited):
+        status = "done"
+    else:
+        status = "unavailable" if failed and not verdicts else "partial"
+    if unsupported:
+        log.info("research brief for session %s: support check removed %s sentence(s)", research_session_id,
+                 len(unsupported))
+    return kept, unsupported, status
 
 
 def parse(text: str, allowed: set[str]) -> tuple[list[dict], int]:
@@ -116,7 +185,9 @@ def write_brief(research_session_id: int, run_id: int, quote_run_id: int, llm: L
         else:
             text.append(item)
     sections, removed = parse("".join(text), set(quotes))
+    sections, unsupported, check = support_check(sections, quotes, research_session_id, llm)
     cited = {k for sec in sections for s in sec["sentences"] for k in s["citations"]}
+    cited |= {k for u in unsupported for k in u["citations"]}  # keep the quotes a reviewer needs to see why
     content = "\n\n".join(f"## {sec['heading']}\n" + "\n".join(
         " ".join([s["text"]] + [f"[{k}]" for k in s["citations"]]) for s in sec["sentences"]) for sec in sections)
     if removed:
@@ -127,7 +198,8 @@ def write_brief(research_session_id: int, run_id: int, quote_run_id: int, llm: L
                               created_by=actor.user_id if actor else None,
                               title=f"Research brief: {detail.title}"[:300], content=content,
                               data={"sections": sections, "quotes": {k: v for k, v in quotes.items() if k in cited},
-                                    "removed": removed, "quotes_given": len(quotes)},
+                                    "removed": removed, "quotes_given": len(quotes),
+                                    "unsupported": unsupported, "support_check": check},
                               ai_usage_log_id=result.usage_log_id if result else None)
         s.add(brief)
         s.flush()
@@ -137,7 +209,8 @@ def write_brief(research_session_id: int, run_id: int, quote_run_id: int, llm: L
 def _view(b: ResearchBrief) -> BriefView:
     d = dict(b.data or {})
     return BriefView(b.id, b.research_session_id, b.run_id, b.title, list(d.get("sections") or []),
-                     dict(d.get("quotes") or {}), int(d.get("removed") or 0), b.created_at)
+                     dict(d.get("quotes") or {}), int(d.get("removed") or 0), b.created_at,
+                     list(d.get("unsupported") or []), d.get("support_check") or "not_run")
 
 
 def briefs(research_session_id: int, limit: int = 10) -> list[BriefView]:

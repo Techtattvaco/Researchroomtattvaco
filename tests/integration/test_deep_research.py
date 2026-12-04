@@ -34,10 +34,20 @@ class PipelineModel:
 
     provider = "fake"
 
-    def __init__(self, brief=BRIEF_TEXT):
-        self.brief, self.calls = brief, []
+    def __init__(self, brief=BRIEF_TEXT, verdicts=None):
+        # verdicts: sentence text → support-check assessment (default: every sentence "supports"),
+        # or an exception to make the check fail.
+        self.brief, self.calls, self.verdicts = brief, [], verdicts or {}
 
     def generate_structured(self, *, schema, input_text, **kw):
+        if schema.__name__ == "BriefSupportCheck":
+            self.calls.append("support")
+            if isinstance(self.verdicts, Exception):
+                raise self.verdicts
+            checks = [{"sentence": int(n), "assessment": next((v for t, v in self.verdicts.items() if t in text), "supports"),
+                       "rationale": "Judged from the quotes."}
+                      for n, text in re.findall(r"Sentence (\d+): ([^\n]*)", input_text)]
+            return LLMResult(schema.model_validate({"checks": checks}), "fake-model", "r", LLMUsage(500, 80, 580), 5)
         if schema.__name__ == "QuoteExtraction":  # copy the quote from every passage that contains it
             self.calls.append("quotes")
             ids = [int(i) for i, text in re.findall(r"\[passage_id (\d+)\][^\n]*\n([^\[]*)", input_text) if QUOTE in text]
@@ -110,8 +120,9 @@ def test_one_click_from_question_to_a_cited_brief(world):
     run, model = deep(world)
     assert run.status == "completed" and run.agent == "deep_research", run.error
     assert notes(run) == ["plan_started", "plan_ready", "scout_started", "sources_added", "fetch_started",
-                          "fetched", "fetched", "reading_started", "quotes_found", "brief_started", "brief_ready"]
-    assert model.calls[0] == "plan" and "quotes" in model.calls and model.calls[-1] == "brief"
+                          "fetched", "fetched", "reading_started", "quotes_found", "brief_started", "brief_ready",
+                          "support_checked"]
+    assert model.calls[0] == "plan" and "quotes" in model.calls and model.calls[-2:] == ["brief", "support"]
     assert "reworded or invalid" in run.steps[[s.data.get("event") for s in run.steps].index("quotes_found")].data["message"]
 
     # Sources were accepted on the person's behalf, with a note saying so, and their full texts attached.
@@ -200,3 +211,70 @@ def test_deep_research_only_takes_open_access_works(world, monkeypatch):
     results = [s.data["result"] for s in scout_run.steps if s.tool_name == "propose_source"]
     assert any("open-access full text" in r for r in results)  # W1 refused, with a reason
     assert [v.external_id for v in source_service.session_sources(world.sid)] == ["W2"]
+
+
+# --- The support check: does each sentence say only what its quotes say? ---------------------
+
+OVERREACH = ("## Sailing season\n"
+             "Ships left the port in late August [{q}].\n"
+             "The monsoon decided every merchant's fortune [{q}].\n"
+             "Departures were usually in late summer [{q}].\n"
+             "## Gaps\n"
+             "Not found in the sources read: how long the return voyage took.")
+
+
+def test_sentences_their_quotes_dont_support_are_removed_with_the_reason(world):
+    model = PipelineModel(brief=OVERREACH, verdicts={"every merchant": "insufficient", "late summer": "partially_supports"})
+    run, _ = deep(world, model)
+    [brief] = brief_service.briefs(world.sid)
+    kept = brief.sections[0]["sentences"]
+    assert [s["text"] for s in kept] == ["Ships left the port in late August.", "Departures were usually in late summer."]
+    assert [s["support"] for s in kept] == ["supports", "partially_supports"]
+    assert kept[0]["support_note"] is None and kept[1]["support_note"] == "Judged from the quotes."
+    assert brief.support_check == "done"
+    [gone] = brief.unsupported
+    assert gone["text"] == "The monsoon decided every merchant's fortune." and gone["assessment"] == "insufficient"
+    assert gone["reason"] and gone["section"] == "Sailing season"
+    assert all(k in brief.quotes for k in gone["citations"])  # the reviewer can still see the quote
+    note = next(s.data["message"] for s in run.steps if s.data.get("event") == "support_checked")
+    assert note == ("Checked every sentence against its quotes: 1 removed because their quotes don't say that; "
+                    "1 marked partly supported.")
+
+
+def test_gap_sentences_are_not_checked(world):
+    model = PipelineModel()
+    deep(world, model)
+    [brief] = brief_service.briefs(world.sid)
+    gap = brief.sections[-1]["sentences"][0]
+    assert gap["status"] == "not_found" and "support" not in gap
+    assert model.calls.count("support") == 1
+
+
+def test_an_unavailable_check_leaves_sentences_marked_unchecked(world):
+    from core.exceptions import AIRateLimitError
+
+    run, _ = deep(world, PipelineModel(verdicts=AIRateLimitError("429")))
+    assert run.status == "completed"
+    [brief] = brief_service.briefs(world.sid)
+    assert brief.support_check == "unavailable" and brief.unsupported == []
+    assert brief.sections[0]["sentences"][0]["support"] == "unchecked"
+    note = next(s.data["message"] for s in run.steps if s.data.get("event") == "support_checked")
+    assert "Couldn't check" in note and "unchecked" in note
+
+
+def test_a_section_left_empty_by_the_check_is_dropped():
+    from services.brief_service import support_check
+
+    class Judge:
+        def run(self, template, **kw):
+            from prompts.brief_support_check import BriefSupportCheck
+
+            checks = [{"sentence": 1, "assessment": "contradicts", "rationale": "The quote says September."}]
+            return type("R", (), {"output": BriefSupportCheck.model_validate({"checks": checks})})()
+
+    sections = [{"heading": "Dates", "sentences": [{"text": "Ships left in August.", "citations": ["Q1"], "status": "cited"}]},
+                {"heading": "Gaps", "sentences": [{"text": "Not found in the sources read: X.", "citations": [], "status": "not_found"}]}]
+    quotes = {"Q1": {"excerpt": "Ships left in September.", "source_title": "Ledger", "locator": "page 2"}}
+    kept, unsupported, status = support_check(sections, quotes, 1, Judge())
+    assert [s["heading"] for s in kept] == ["Gaps"] and status == "done"
+    assert unsupported[0]["assessment"] == "contradicts" and unsupported[0]["reason"] == "The quote says September."
