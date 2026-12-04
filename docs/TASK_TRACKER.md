@@ -176,7 +176,10 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 
 ## Product audit and alignment review (2026-12-04)
 
-Full review: `docs/PRODUCT_AUDIT.md`. Part A covers vision alignment, the research agent spec, the India-first source strategy, the capability matrix, architecture, benchmark, roadmap and decisions; Part B holds the verified code findings. The roadmap is **awaiting approval**; nothing below has started.
+Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting approval** (approvals AP-1 to AP-5, `PRODUCT_AUDIT.md` §C9); nothing below has started.
+- **Part C (version 3, current proposal):** architecture, stage contracts, data model, governance rules, evaluation, migrations, roadmap and approvals.
+- **Part A:** vision alignment, research method and India-first sources.
+- **Part B:** verified code findings.
 
 | ID | Task | Phase | Status | Acceptance criteria |
 |---|---|---|---|---|
@@ -189,12 +192,12 @@ Full review: `docs/PRODUCT_AUDIT.md`. Part A covers vision alignment, the resear
 | SR-02 | Row-level security on every table, by migration, checked by `ops.check` | P0 | Not started | Check passes on Supabase and a fresh database |
 | SR-03 | `FILE_STORAGE`, `SUPABASE_SECRET_KEY`, `API_CORS_ORIGINS` declared; production refuses local storage | P0 | Not started | Uploads survive a redeploy |
 | SR-04 | PostgreSQL test job in CI | P0 | Not started | CI runs the suite on Postgres |
-| P1 | Foundations: benchmark and baseline, model policy, source tiers, core entity model and resolver, plan-driven research, separate worker | P1 | Not started | See `PRODUCT_AUDIT.md` §A7.2 |
-| P2 | India-first sources wave 1 (after feasibility spikes), OCR, multilingual evidence, corroboration, coverage and confidence | P2 | Not started | Benchmark P2 targets (§A6) |
+| P1 | Foundations: separate worker, fingerprints and resumable pipeline steps, model policy, gold set and baseline, source class and registry, entity model and resolver, pipeline stages S1–S9 | P1 | Not started | `PRODUCT_AUDIT.md` §C8: baseline recorded; fault-injection resume test passes |
+| P2 | Feasibility spikes, India-first sources wave 1, OCR, original-language evidence and translations, stages S10–S14 and S17, rules R2, R3, R5 | P2 | Not started | Benchmark P2 targets (§A6, §C6) |
 | P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |
 | P4 | Video Intelligence, media evidence, film, music and newspaper sources, rights and clearance, Cultural Intelligence v2 | P4 | Not started | Video quotes verified by timestamp |
 
-Open decisions: D-01 to D-18 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has a recommendation in `PRODUCT_AUDIT.md` §A8.
+Open decisions: D-01 to D-25 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has a recommendation in `PRODUCT_AUDIT.md` §C9. P0 needs only D-01.
 
 ## Original milestones
 

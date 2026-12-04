@@ -1,9 +1,10 @@
 # Research Room — Product Alignment Review and Codebase Audit
 
-**Version 2 · 2026-12-04 · for approval.** No application code was changed for this review.
+**Version 3 · 2026-12-04 · for approval.** No application code, migrations, production settings or data were changed for this review.
 
-- **Part A (this revision):** measures Research Room against the full intended product: an AI-powered **cultural intelligence, research discovery, evidence management, knowledge and cinematic story-development platform**.
-- **Part B (version 1, below):** the codebase audit. It holds the verified findings (file and line) that Part A refers to by ID, for example `RA-01` or `CR-02`.
+- **Part C (version 3, the current proposal):** final architecture, stage contracts, data and entity model, governance rules, integration map, evaluation spec, migration plan, roadmap and approval register.
+- **Part A (version 2):** measures Research Room against the full intended product: an AI-powered **cultural intelligence, research discovery, evidence management, knowledge and cinematic story-development platform**.
+- **Part B (version 1):** the codebase audit. It holds the verified findings (file and line) that Parts A and C refer to by ID, for example `RA-01` or `CR-02`.
 
 **Labels used throughout:**
 
@@ -27,6 +28,645 @@
 
 ---
 
+# Part C — Final Architecture and Implementation Readiness (version 3, for approval)
+
+**Scope:** an architecture and planning review only. No application code, migrations, production settings or data were changed.
+
+**Relationship to the other parts:**
+- Part C is the current proposal. It replaces §A5.4, §A7 and §A8, and refines §A6 (process in §C6; the targets stay in §A6).
+- §A1–§A4 (vision, method, sources, capabilities) and Part B (verified code findings) still apply.
+
+**Stack:** Next.js, FastAPI and Supabase (Postgres, Auth, Storage, pgvector) stay. The only infrastructure addition is a separate worker process running the same code (§C1.4, decision D-08). Its technical reason: retrieval, OCR, transcription and long runs can't run reliably inside a free-plan web process that sleeps (SR-12).
+
+**Corrections to versions 1–2, found while validating against the schema:**
+
+| Earlier statement | Correction | Effect |
+|---|---|---|
+| "No source tier" | `sources.source_type` already holds primary, secondary, tertiary, community_oral or unclassified. It is editable with a reason (M5-01), but no rule uses it and there is no source *class* (archive, newspaper…) | Tiers are an extension, not a new concept |
+| "Confidence: Missing" | `claims.confidence_level` (high, medium, low, unassessed) with a required rationale is set by editors. What's missing is a *computed* evidence grade | Confidence stays editorial; code adds a suggestion |
+| "Access tasks: Missing" | A `research_tasks` table exists, unused by any service | Reuse it for access and field tasks |
+| Duplicate protection | Unique keys exist for sources (provider, external_id), session links, documents (source, content hash), claim–evidence links, jobs (dedupe key) and embeddings. **None exist for evidence, claims or proposals.** Proposal dedupe checks only unreviewed proposals and is check-then-insert (race) (`proposal_service.py:124-132`) | Resume-safety needs new fingerprint keys (§C2.3, §C7) |
+
+---
+
+## C1. Final Research Agent Architecture
+
+### C1.1 Principle
+
+The **orchestrator is deterministic code, not an agent**. It runs the 17 stages of §A2 as a resumable state machine. Models are used *inside* stages, in two forms:
+- **structured calls**, where the output shape is fixed;
+- **bounded agent loops**, only where search judgement is needed (S5).
+
+This follows the repo's own lesson: the free-roaming Reader failed live, and the fixed Deep research pipeline worked.
+
+### C1.2 Flow and human gates
+
+```
+Run (depth profile, person, session)
+ S1 Understand ─► S2 Resolve entities ─► S3 Decompose (plan) ─► [G1 if blocking ambiguity or plan needs review]
+ └─► S4 Route ─► S5 Search (per sub-question × provider) ─► S6 Assess ─► [G2 shortlist approval]
+ └─► S8 Retrieve (per source) ─► S9 Extract evidence (per passage batch) ─► [G3 evidence review — asynchronous]
+ └─► S10 Normalise claims ─► S11 Corroborate ─► S12 Contradictions ─► [G4 editor verification — asynchronous]
+ └─► S13 Coverage and gaps ─► S14 Confidence (suggested) ─► S15 Cultural context ─► S16 Story leads
+ └─► R  Assemble ResearchResult (brief, coverage, next actions)
+ S17 Escalation rules run after S2, S6, S8, S12, S15 and can pause the run (G-ESC)
+```
+
+- **Blocking gates** (the run waits): G1 (only when an identity is blocking-ambiguous, or the plan is rejected), G2 (per D-01), G-ESC.
+- **Asynchronous gates** (the run continues; outputs are labelled draft until reviewed): G3, G4.
+
+### C1.3 Components
+
+| Component | Kind | Today | Proposed |
+|---|---|---|---|
+| `agents/research_pipeline.py` | Orchestrator: state machine, one job per stage step | Missing (Deep research is a fixed sequence in one job) | New; Deep research becomes its "Standard, auto-continue" profile once it passes the benchmark |
+| `services/research_result_service.py` | Reads and writes runs, stage records, `ResearchResult` | Missing | New |
+| `services/entity_service.py` | Entities, names, resolution candidates, merges (proposal-based) | Missing | New |
+| `integrations/sources/*` + `services/source_routing.py` | Provider adapters and routing table | OpenAlex only | Extend |
+| `integrations/fetch.py` | Polite fetcher: robots, rate limits, IP pinning (SR-10) | Partial (in `fulltext.py`) | Extract and harden |
+| Existing services | `proposal_service`, `evidence_service`, `document_service`, `fulltext_service`, `brief_service`, `idea_service`, `llm_service` | Current | Reused; extended where noted |
+| Worker | `agents/jobs.py` | In the API process | The same code also started as `python -m agents.worker` on a Render background worker; the API only enqueues |
+
+### C1.4 Run lifecycle
+
+`agent_runs.status` gains one value, `waiting_for_review`. This is additive; existing values are unchanged.
+
+A pipeline run moves through: queued → running → (waiting_for_review ↔ running)* → completed, or failed or stopped.
+
+**One active pipeline run per session**, enforced by a partial unique index (§C7). This moves the per-person run limit from the routes into the database (SR-09).
+
+---
+
+## C2. Stage-by-Stage Execution Contracts
+
+### C2.1 Conventions for every stage
+
+- **Record:** each stage step writes a `pipeline_steps` row:
+  - run, stage, `item_key`, attempt, status (pending, running, completed, failed, skipped, waiting);
+  - input hash, output (JSON), error;
+  - usage-log ids, started and finished times.
+  - Unique on (run_id, stage, item_key).
+- **Schemas:** inputs and outputs are Pydantic models in `schemas/pipeline.py`, versioned with the prompt that produces them.
+- **Validation failure:** one corrective retry, with the validation error sent back to the model. A second failure marks the item `failed`, and the stage applies its *degrade rule*.
+- **Transient failure** (rate limit, timeout, 5xx): provider fallback (existing), then the item is retried up to 3 times with backoff (30 s, 2 min, 10 min) through `jobs.run_after`. After that it is `failed`, and the run continues if the degrade rule allows.
+- **Audit:**
+  - every model call is logged in `ai_usage_logs` (existing), linked to the step;
+  - every created proposal or record gets an `audit_logs` entry (existing);
+  - every gate decision is recorded with the person and their reason.
+- **Permissions:** the run acts as the person who started it. Their role is re-read at each step (existing job behaviour), and a deactivated person's run stops.
+
+### C2.2 Contracts
+
+Legend: **In** = inputs, **Out** = outputs, **By** = responsible component, **Dep** = depends on, **Val** = validation, **Gate** = human approval, **Fail** = failure behaviour, **AC** = testable acceptance criteria.
+
+**S1 Understand question**
+- *In:* session (title, question, purpose, scope, period, categories, depth).
+- *Out:* `QuestionProfile` {question_type[], languages[], regions[], period {earliest, latest, precision}, sensitivity_flags[], ambiguities[] (each with options)}.
+- *By:* structured call (`prompts/question_profile`), saved by `research_result_service`.
+- *Dep:* none.
+- *Val:* enums only; languages as BCP-47 codes; at most 5 ambiguities.
+- *Gate:* none (ambiguities pass to S2).
+- *Fail:* degrade to the profile from session fields, noted on the run.
+- *AC:* gold questions yield the expected `question_type` in ≥ 90% of cases; ambiguous gold questions produce ≥ 1 ambiguity.
+
+**S2 Resolve entities**
+- *In:* `QuestionProfile`, question text.
+- *Out:* `EntityResolution` {mentions[]: {surface_form, type, candidates[]: {entity_id or authority_id, label, description, score, evidence}, state: resolved, ambiguous, new or unresolved}}.
+- *By:* `entity_service` (Wikidata lookup and local entities) plus a structured call to pick candidates.
+- *Dep:* entity model (§C3).
+- *Val:*
+  - candidates must come from the lookup results (no invented ids);
+  - `resolved` needs score ≥ threshold *and* a margin over the runner-up;
+  - otherwise the mention is `ambiguous`.
+- *Gate:* **G1** only if an ambiguous mention is central to the question. The person picks a candidate, picks "new entity", or picks "keep both".
+- *Fail:* lookup down → mentions stay `unresolved` and the run continues with text-only routing.
+- *AC:* "Kalinga" yields ≥ 2 candidates and never auto-resolves; no entity is created or merged without a person's choice or an exact authority-id match.
+
+**S3 Decompose (plan)**
+- *In:* profile, entities, depth profile.
+- *Out:* existing `ResearchPlanOutput`, extended with sub-questions[]: {id, text, evidence_needed[], source_classes[], languages[], entity_ids[]}.
+- *By:* `research_service.generate_plan` (existing), with prompt version bump.
+- *Dep:* S1, S2.
+- *Val:* the existing citation-like-content integrity check; sub-question count within depth limits; source classes from the controlled list (§C4.1).
+- *Gate:* the plan is stored unreviewed (existing). The run proceeds on an unreviewed plan, labelled so. A *rejected* plan triggers **G1**.
+- *Fail:* degrade to a single sub-question equal to the question.
+- *AC:* every sub-question has ≥ 1 source class; depth limits are respected.
+
+**S4 Route**
+- *In:* sub-questions; the provider registry (enabled providers, classes, languages, terms, rate limits).
+- *Out:* `SearchPlan` {items[]: {sub_question_id, provider, queries[] (with language and script), budget}}.
+- *By:* `source_routing` (a code table maps source classes to providers) plus a structured call for queries and variants.
+- *Dep:* S3, registry.
+- *Val:* only enabled providers; per-provider rate and budget limits; queries ≤ 200 characters.
+- *Gate:* none.
+- *Fail:* no provider for a class → the item is recorded as "no provider" and feeds S13 (gap: "needs archive visit / provider X").
+- *AC:* every sub-question has search items or an explicit "no provider" gap; Tier 1 classes are listed first.
+
+**S5 Search** (item = sub-question × provider)
+- *In:* `SearchPlan` item.
+- *Out:* `Candidate[]` {provider, external_id, title, creators, date, language, abstract or description, url, access, tier_hint, class_hint, query}.
+- *By:* bounded agent loop (the Scout's loop, generalised) over the provider adapter; the search limit is enforced in code.
+- *Dep:* S4.
+- *Val:* candidates come only from adapter responses (existing "seen" rule); retracted works flagged.
+- *Gate:* none.
+- *Fail:* provider error → item retried (transient), then `failed`; other items continue.
+- *AC:* zero candidates not returned by an adapter; every query is recorded.
+
+**S6 Assess**
+- *In:* candidates (deduplicated by provider id, DOI or canonical URL), sub-questions.
+- *Out:* `Shortlist` {per sub-question: [{candidate, tier, class, relevance 0–3, reason, access, dependency_hints[]}]}.
+- *By:* code (dedupe, tier and class defaults from the registry, retraction) plus a structured call (relevance and reason, from the *full* abstract or description).
+- *Dep:* S5.
+- *Val:* relevance needs a reason; Tier 3 can't make up more than half of a sub-question's shortlist; within depth limits.
+- *Gate:* none.
+- *Fail:* model failure → rank by code score only, labelled "not assessed".
+- *AC:* duplicates removed; each item shows tier, class and reason.
+
+**S7 Shortlist approval — Gate G2**
+- *In:* shortlist.
+- *Out:* source proposals (existing `AgentProposal` kind `source`, with a new `fingerprint`); person's decisions; access tasks for closed or physical items.
+- *By:* `proposal_service` (existing), plus `research_tasks` for access tasks.
+- *Dep:* S6.
+- *Val:* the fingerprint stops a re-proposal within the session, including of rejected items (§C2.3).
+- *Gate:* **blocking (D-01 recommendation)**, with "approve all", "approve selected" and "skip". *Auto-continue* is a depth profile option only if D-01 chooses it, and it is disclosed on the run.
+- *Fail:* n/a. Runs waiting more than 14 days are marked stale but stay resumable.
+- *AC:* no source registered without a recorded decision (or disclosed auto-continue); approving resumes the run exactly once.
+
+**S8 Retrieve** (item = approved source)
+- *In:* approved source.
+- *Out:* document, pages, OCR text, or transcript (existing `documents` and `document_chunks`, plus new timestamp fields), or an access task.
+- *By:* `fulltext_service` (existing), the polite fetcher, OCR (CF-12), transcription (P4).
+- *Dep:* S7.
+- *Val:* existing type, size and SSRF checks; content-hash dedupe (existing unique key); OCR confidence recorded per page.
+- *Gate:* none.
+- *Fail:* transient → retry; permanent → `fulltext_status` set with the reason, plus an access task ("upload a copy", "visit archive").
+- *AC:* the same file is never stored twice; every unretrievable source has an access task or a recorded reason.
+
+**S9 Extract evidence** (item = passage batch)
+- *In:* passages chosen per sub-question (keyword and meaning search, ranked).
+- *Out:* evidence proposals {chunk_id, excerpt (original script), language, locator, reason, sub_question_id, translation_aid?}.
+- *By:* structured call (`quote_extraction`, extended), then `proposal_service.propose_evidence`.
+- *Dep:* S8.
+- *Val:*
+  - word-for-word check against the original passage (existing);
+  - minimum length of 8 words, or a full sentence (new);
+  - translation stored separately and never checked as evidence;
+  - fingerprint uniqueness (§C2.3).
+- *Gate:* **G3** asynchronous review (existing review inbox).
+- *Fail:* batch failure → retry, then skip the batch with a note.
+- *AC:* 100% of stored excerpts pass the original-text check; re-running a batch creates no duplicates.
+
+**S10 Normalise claims**
+- *In:* approved evidence (and, labelled, unreviewed evidence for draft output).
+- *Out:* claim proposals {text, type (factual, interpretation, contextual, plus new official_account, oral_account, tradition), attribution, basis spans[], entity_ids[]}.
+- *By:* the Analyst (existing), switched to a structured call per sub-question.
+- *Dep:* S9.
+- *Val:*
+  - every basis span is verbatim from its evidence and ≥ 8 words (CR-03);
+  - an automatic support check runs on the text against its basis (advisory, shown to reviewers);
+  - oral and tradition types require attribution wording.
+- *Gate:* **G4**: an editor verifies (existing rules plus §C4).
+- *Fail:* skip the sub-question with a note.
+- *AC:* no claim proposal without a valid basis; the support-check result is visible in review.
+
+**S11 Corroborate**
+- *In:* claims (proposed and existing) with their evidence links; source dependencies.
+- *Out:* per claim, `Corroboration` {independent_supporting_sources, by_tier, dependent_groups[], suspected_copies[]}.
+- *By:* code (`evidence_service`, extended with the existing transitive dependency grouping, M7-07) plus near-duplicate excerpt detection, which proposes dependencies.
+- *Dep:* S10.
+- *Val:* deterministic; copy suspicion only proposes a `source_dependency`, a person confirms.
+- *Gate:* confirming a dependency is an editor decision.
+- *Fail:* none (pure computation).
+- *AC:* two sources linked by `repeats` or `derived_from` count as one; a near-identical excerpt pair yields a dependency proposal.
+
+**S12 Contradictions**
+- *In:* claims and evidence per sub-question.
+- *Out:* `ConflictGroup` proposals {topic, point_of_disagreement, positions[]: {claims, evidence, sources}}.
+- *By:* structured call (Analyst contradiction, extended); code stores conflict groups.
+- *Dep:* S10, S11.
+- *Val:* each position cites existing evidence; ≥ 2 positions.
+- *Gate:* an editor accepts or rejects each group. Accepting one moves supported member claims to review (CR-01 rule).
+- *Fail:* skip with a note.
+- *AC:* gold contradictions surface as groups; a supported claim joined by a contradicting position is no longer "supported" until re-decided.
+
+**S13 Coverage and gaps**
+- *In:* everything above, per sub-question.
+- *Out:* `Coverage` {per sub-question: sources, evidence (approved and pending), claims by status, conflicts, unknowns[], gap_actions[] (source class, provider missing, access task, language expertise, interview)}.
+- *By:* code computes; a structured call words unknowns *only as gaps* (strict "Not found" form, CR-02).
+- *Dep:* S4–S12.
+- *Val:* gap sentences must match the strict form; numbers come from records, never from the model.
+- *Gate:* none.
+- *Fail:* wording failure → code-generated gap list.
+- *AC:* every sub-question appears; recorded counts match the database.
+
+**S14 Confidence (suggested)**
+- *In:* corroboration, evidence quality (§C4.2), conflicts.
+- *Out:* `EvidenceGrade` per claim and per sub-question {grade: strong, moderate, limited or insufficient, reasons[]}.
+- *By:* code (rules in §C4.4).
+- *Dep:* S11, S12.
+- *Val:* deterministic and explained.
+- *Gate:* the editor's `confidence_level` remains the decision. A mismatch between grade and editor level is shown, never auto-changed.
+- *AC:* the same inputs always give the same grade; each grade lists its reasons.
+
+**S15 Cultural context**
+- *In:* entities (communities, practices, places), evidence, sensitivity flags.
+- *Out:* cultural context note proposals {entity or claim, perspective, terminology, representation risks, consent or restriction flags}.
+- *By:* structured call; stored via `proposal_service` (new kind `context_note`).
+- *Dep:* S2, S9.
+- *Val:* each note cites evidence or is marked "consideration" (no factual assertion); restriction flags trigger S17.
+- *Gate:* a person reviews (asynchronous); restriction flags are blocking for downstream use (§C4.6).
+- *AC:* gold sensitivity points are raised; restricted material never reaches S16 or exports.
+
+**S16 Story leads**
+- *In:* verified claims, and labelled disputed claims (D-02), conflicts, gaps, entities, places.
+- *Out:* Idea Lab concept proposals (existing Ideation contract) linked to claims, entities and places.
+- *By:* the Ideation agent (existing), extended inputs.
+- *Dep:* S12–S15.
+- *Val:* existing label rules, corrected (CR-05); no restricted material; rights status shown.
+- *Gate:* an editor shortlists (existing).
+- *AC:* every factual element cites a supported claim; no restricted item is used.
+
+**S17 Escalation** (rule engine)
+- *In:* outputs of S2, S6, S8, S12 and S15.
+- *Out:* escalation records {rule, reason, blocking?}.
+- *By:* code rules: conflicting Tier 1 sources; restricted or sacred flag; no credible source for a central sub-question; key source inaccessible; consent missing for community material.
+- *Gate:* **G-ESC**: blocking rules pause the run (`waiting_for_review`); others are notes.
+- *AC:* each rule has a test that triggers it.
+
+**R Assemble**
+- *Out:* `ResearchResult` (§A2 output contract), stored in `research_results` (extends `research_briefs`), plus a brief built from it.
+- *Val:* the brief cites only evidence or claim ids in the result; strict gap form.
+- *AC:* the brief re-renders when review statuses change, showing current statuses (RA-08).
+
+### C2.3 Resume and duplicate-safety
+
+1. **Stage steps are idempotent** on (run_id, stage, item_key). On restart, `completed` steps are skipped and their stored output reused. Steps left `running` with a stale heartbeat (existing 75 s orphan rule) are retried as attempt + 1. `failed` steps are not retried automatically after their retry budget, but a person can "retry failed steps".
+2. **Every created record has a natural key enforced by the database:**
+
+| Record | Key |
+|---|---|
+| Source | Existing (provider, external_id); web pages use provider `web` and a canonical-URL hash; DOI normalised |
+| Session source | Existing (research_session_id, source_id) |
+| Document | Existing (source_id, content_hash) |
+| Proposal | **New** `fingerprint`; unique (research_session_id, kind, fingerprint) across *all* statuses. A rejected item can't be re-proposed by an agent; a person can reopen it |
+| Evidence | **New** `fingerprint` = hash(source_id, locator, normalised excerpt); unique (source_id, fingerprint) |
+| Claim | **New** `fingerprint` = hash(normalised text); unique (research_session_id, fingerprint) |
+| Entity | Unique (authority, authority_id) for external identities; local entities are never auto-deduplicated |
+| Jobs | Existing `dedupe_key`: `research:{run}:{stage}:{item_key}` |
+
+   Inserts use "insert, or return existing on conflict", so the dedupe is atomic, not check-then-insert.
+3. **Approvals are never repeated.** Gates read decisions from proposal statuses. Approving enqueues `research:resume:{run}:{gate}` with a dedupe key, so double clicks or retries resume once. Approval itself is already guarded ("This proposal was already approved").
+4. **External side effects:** full-text downloads are keyed by content hash; model calls may repeat on retry (cost only, logged).
+5. **AC:** a fault-injection test kills the worker after each stage and item, then resumes. The final records equal those of an uninterrupted run, with zero duplicate sources, evidence, claims or proposals.
+
+---
+
+## C3. Shared Data and Entity Model
+
+### C3.1 The record spine
+
+Current tables are in plain text; proposed ones are marked **(P)**.
+
+```
+Project ─< ResearchSession >─ SessionSource >─ Source ─< Document ─< DocumentChunk (page | section | timestamp segment)
+                │                                 │                        │
+                │                                 ├─ SourceDependency      └─< Evidence ─< ClaimEvidence >─ Claim
+                │                                 ├─ SourceRights (P)            │  └─ EvidenceTranslation (P)  │
+                │                                 └─ ConsentRecord (P)           └─ EvidenceEntity (P)        ├─ ClaimEntity (P)
+                ├─ ResearchPlan  ├─ AgentRun ─< PipelineStep (P) ─< AgentProposal   ├─ ConflictGroup (P)
+                ├─ ResearchResult (P, extends ResearchBrief)                        └─< IdeaClaim >─ Idea
+                └─ ResearchTask (access and field tasks; table exists)
+Entity (P) ─< EntityName (P) ─< EntityLocation (P) ─< EntityRelation (P) >─ Entity      ContextNote (P) → Entity | Claim
+```
+
+### C3.2 Entity tables (proposed)
+
+**`entities`**
+- id, `type`: person, place, community, practice, language, work (film, music, literature, artwork), organisation, event, period, polity, object.
+- `preferred_label`, `description`.
+- `status`: candidate, confirmed, merged or rejected.
+- `merged_into_id` (nullable).
+- `authority_ids` (JSON: Wikidata, VIAF, GeoNames…; unique pairs mirrored in `entity_authorities`).
+- `sensitivity`, created_by, timestamps.
+
+**`entity_names`**
+- entity_id, `name`, `language` (BCP-47), `script` (ISO 15924).
+- `name_type`: preferred, alias, historical, transliteration, variant spelling, endonym or exonym.
+- `valid_from` / `valid_to` (§C3.4), `source_id` / `evidence_id` (why this name is known).
+
+**`entity_locations`**
+- entity_id, `lat`, `lon`, `uncertainty_m`, `geometry` (optional GeoJSON for regions).
+- `valid_from` / `valid_to`, `basis` (evidence id or authority), `precision`: exact, settlement, district, region, approximate.
+
+**`entity_relations`**
+- subject_id, `predicate` (controlled list: part_of, located_in, member_of, ruled, founded, created, performed, participated_in, successor_of, same_as_candidate…), object_id.
+- `valid_from` / `valid_to`, `claim_id` (a relation asserted as fact must be backed by a claim), `status`: proposed, confirmed, rejected.
+
+**`claim_entities`** (claim, entity, role) and **`evidence_entities`** (evidence, entity, surface_form, char span).
+
+**`entity_resolutions`**: mention, run, candidates (JSON), state (resolved, ambiguous, new, unresolved), decided_by.
+
+### C3.3 Identity rules: no automatic merging
+
+1. A new entity is created only by (a) a person, or (b) an exact authority-id match to an entity that doesn't exist yet. Otherwise mentions stay `candidate` or `unresolved`.
+2. **No automatic merges.** A suspected duplicate creates a `same_as_candidate` relation and a merge proposal. An editor approves. The merge sets `merged_into_id`, moves links and is reversible (the record is kept and the audit trail notes it).
+3. Same name, different entities is normal: two "Rani Lakshmibai" records can coexist, told apart by dates and relations.
+4. An ambiguous mention in evidence stays linked to *all* candidates with state `ambiguous`, never to a guess.
+5. **Scope:** entities are workspace-wide, shared across sessions and projects (D-20). Visibility follows the session-access rules (SR-05, D-05).
+
+### C3.4 Time
+
+Dates are stored as {`earliest`, `latest` (ISO dates), `precision`: day, month, year, decade, century, era, `qualifier`: circa, before, after, disputed, `display` (original wording, for example "c. 1857", "late 17th century", or a regional calendar label)}.
+
+Applies to `entity_names` and `entity_locations` validity, `entity_relations`, and a new optional `claims.event_date`. The timeline view sorts on `earliest` and shows uncertainty as a range. Regional calendars (Saka, Vikram Samvat, Hijri) are kept in `display`, with the converted range stored; conversion is recorded as a labelled aid.
+
+### C3.5 Validation of the model
+
+| Requirement | Met by | Gap or risk |
+|---|---|---|
+| Aliases and multilingual names | `entity_names` with language and script | Transliteration standards differ; store several spellings, no canonical one |
+| Historical names | `name_type=historical` plus validity | Overlapping names are allowed |
+| Relationships | `entity_relations` backed by claims | Predicate list must stay small; extend by decision |
+| Coordinates | `entity_locations` with uncertainty | Historical regions need polygons: GeoJSON in v1; PostGIS only if spatial queries need it (D-19) |
+| Temporal validity | Ranges with precision | Calendar conversion errors: keep the original wording |
+| Unresolved identity | `entity_resolutions`, `candidate` status, no auto-merge | UI must make ambiguity visible |
+| Backward compatibility | All new tables; existing free-text `geographic_scope` and `historical_period` stay | Optional backfill: propose entities from existing sessions (proposals only) |
+
+---
+
+## C4. Evidence and Source Governance Rules
+
+### C4.1 Four separate concepts (never collapsed into one score)
+
+| Concept | Attached to | Question it answers | Who decides | Stored as |
+|---|---|---|---|---|
+| **Source authority** | Source (in context) | How much weight can this source carry, and for what kind of claim? | Code default from registry and class; editor may change it with a reason | Existing `source_type` (primary, secondary, tertiary, community_oral) as the **tier**, plus new `source_class` (archive record, government publication, gazetteer, newspaper, scholarly work, museum record, oral history, community knowledge, literary text, film, music, video, encyclopedia, web page…), plus new `authority_role` (official record, independent scholarship, eyewitness or contemporary, community voice, discovery) |
+| **Evidence quality** | Evidence item | How good is this particular span as evidence? | Code computes the factors; reviewer can annotate | New fields: `directness` (first-hand/contemporary, later account, compilation), `locator_precision`, `language` and `script`, `is_translation_only` (always false for evidence; translations live separately), `ocr_confidence`, `context_complete` |
+| **Claim verification** | Claim | Has an editor accepted that the evidence meets the rules for this status? | **Editor only**, enforced by rules | Existing `verification_status` and evidence rules, plus the rules in §C4.3 |
+| **Confidence** | Claim | How sure are we, given everything? | **Editor** (existing `confidence_level` with rationale); code offers a *suggested* `EvidenceGrade` (§C4.4) | Existing column, plus a stored suggestion with reasons |
+
+### C4.2 Independent corroboration and copied sources
+
+1. Two supporting evidence items are **independent** only if their sources are not linked, directly or transitively, by `derived_from`, `repeats` or `same_original` (existing M7-07 grouping). Two quotes from the same source are not independent.
+2. **Copy detection:** when two excerpts from different sources are near-identical (word-shingle similarity ≥ 0.8 over ≥ 25 words), code proposes a `repeats` dependency. Press releases, syndicated text and copied encyclopedia text are the usual cases. A person confirms.
+3. **Corroboration count** = the number of independent source groups supporting a claim, broken down by tier. It is shown on every claim and used by §C4.4. It doesn't change status by itself.
+
+### C4.3 Verification rules (additions to the existing rules)
+
+The existing rule: *supported* needs located supporting evidence and no contradiction; *disputed* needs both sides.
+
+| ID | Rule |
+|---|---|
+| R1 | A contradicting link added to a supported claim returns it to `pending_review` (CR-01) |
+| R2 | **Tier 3 (tertiary or encyclopedic) or discovery-only sources can never be the sole support** for a supported claim |
+| R3 | **Official records versus interpretation:** an official record fully supports claims of type `official_account` ("The 1872 census recorded…", "The government stated…"). Used for a `factual` claim about events, it counts as support, but the claim shows "official account", and any independent contradicting evidence makes the claim disputed (it never silently loses to the official record). Independent interpretation (scholarship) supports `interpretation` claims and corroborates factual ones |
+| R4 | **Oral histories and community knowledge:** claims resting only on oral or community evidence must be typed `oral_account` or `tradition`, with attribution in the wording ("According to accounts recorded in…", "Local tradition holds…"). They can be `supported` *as attributed claims*. They are never presented as documentary fact without attribution. Written records are not ranked above oral history by default (planner rule kept) |
+| R5 | **Original language:** a claim whose only evidence is in a language other than the reviewer's must not be marked supported unless (a) a human translation is recorded, or (b) the verifier confirms they read the original. Machine translations are labelled aids and never satisfy this |
+| R6 | **Restricted material:** evidence flagged restricted can't support a claim used outside its consent scope (§C4.6) |
+| R7 | **Legend versus fact:** `tradition` claims can't be cited as `verified_fact` in the Idea Lab or Writer; they may appear as labelled tradition |
+
+Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply to new decisions only; existing statuses are not changed retroactively (they are flagged for review instead; §C7).
+
+### C4.4 Suggested evidence grade (code, deterministic)
+
+| Grade | Rule |
+|---|---|
+| **Strong** | ≥ 2 independent groups, including ≥ 1 Tier 1 or primary; no accepted conflict; evidence directness first-hand or contemporary for at least one |
+| **Moderate** | ≥ 2 independent groups at Tier 2 or better, *or* 1 Tier 1 with good evidence quality; no accepted conflict |
+| **Limited** | One group only, or only later accounts, or only attributed oral or tradition evidence |
+| **Insufficient** | No located support, or an accepted conflict group with unresolved positions |
+
+Each grade lists its reasons. The editor's `confidence_level` is the decision; a mismatch is flagged.
+
+### C4.5 Original-language evidence and translations
+
+- `evidence.excerpt` is always the original text, in the original script; `language` and `script` are recorded.
+- New `evidence_translations`: evidence_id, text, target language, `method` (human, model, service), translator or usage-log id, reviewed_by.
+- Every interface labels it: "Translation (machine) — not evidence". The Copilot, brief, Writer and dossier cite the original evidence id and may show the translation beside it, labelled.
+- Search indexes both the original and the translation; matches through translation are labelled.
+
+### C4.6 Restricted knowledge, consent and commercial rights
+
+Fields on sources, documents, evidence, entities and context notes:
+
+| Field | Values |
+|---|---|
+| `sensitivity` | none, sensitive, restricted, sacred_or_secret |
+| `consent_status` (community and oral material) | not_required, obtained, pending, refused, withdrawn; with `consent_records` (who gave it, for whom, scope, date, document, expiry) |
+| `usage_scope` | research_only, internal_team, publication, commercial |
+| `rights_status` (any media or text a production may use) | unknown, public_domain, licensed, permission_required, cleared, restricted; with holder, licence, territory, term, notes |
+
+Enforcement, in code:
+1. Restricted or sacred items are visible only to roles named in the consent record (or admins). They are excluded from AI prompts unless the consent scope allows AI processing, and excluded from exports, the Idea Lab and the Writer.
+2. When consent is `pending` or `refused`, evidence can be stored but not used to support claims.
+3. When consent is `withdrawn`, the item is quarantined, not deleted. Dependent claims return to review, and ideas and dossier sections citing it are flagged.
+4. Availability online never implies rights. `rights_status` defaults to `unknown`, and the dossier and Idea Lab show rights status for any media used.
+5. A community knowledge policy (D-15) must be approved before oral history capture starts.
+
+---
+
+## C5. Cross-Module Integration Map
+
+One database and one record spine (§C3.1). **Modules are workflows and views over shared records, never separate stores.**
+
+| Module | Reads | Writes (only through these services) | Produces proposals | Hands off to |
+|---|---|---|---|---|
+| **Research Studio** | Sessions, plans, runs, results, coverage | Sessions, plans (`research_service`); runs (`research_pipeline`) | Sources, evidence, claims, conflicts, context notes, ideas | Evidence Centre (review), Idea Lab, Dossier |
+| **Discovery Feed** | Sessions, entities, registry | `discovery_items` (`discovery_service`) | New works, subject ideas | Approving a subject idea creates a session prefilled with its question and entities; approving a work registers a source |
+| **Evidence Centre** | Sources, documents, evidence, claims, conflicts | Evidence, claims, verification (`evidence_service`), documents (`document_service`) | — (decides proposals) | Claims → Knowledge, Idea Lab, Dossier |
+| **Cultural Intelligence** | Entities (community, practice, language), context notes, sensitivity and consent | Entities (`entity_service`), notes and consent (`governance_service`, P) | Context notes | Constrains every other module through §C4.6; feeds S15 and the Idea Lab |
+| **Geographic Research** | `entity_locations`, `claim_entities`, evidence | Locations (`entity_service`) | Location proposals from evidence | Map filter for the Library, Studio and Dossier; region-aware routing (S4) |
+| **Video Intelligence** | Documents of video and audio type, timestamp chunks | Same `documents` and `document_chunks` (timestamp locator, existing `LocatorType.TIMESTAMP`), plus transcript fields | Evidence (timestamped quotes) through the same S9 path | Evidence Centre; Dossier citations with timecodes; rights fields |
+| **Knowledge Library** | Everything (search), entity pages, timeline | — (read-only) | — | Links back to the owning session and entity |
+| **Idea Lab** | Verified claims (plus labelled disputed, D-02), entities, places, conflicts, gaps, rights | Ideas (`idea_service`) | Concepts (Ideation) | Projects (development), Dossier (creative section) |
+| **Projects** | Sessions, ideas, entities used | Projects (`project_service`) | — | Groups sessions and ideas; per-project access (D-05) |
+| **Dossier** | Claims by status, evidence, conflicts, entities, timeline, rights | Dossiers (`dossier_service`), sections via the Writer | Sections | Export (CF-11) |
+
+**Integration rules:**
+1. One identity per real-world record. Entities, sources and claims are referenced by id, never copied between modules.
+2. All writes go through services with permission checks (existing rule 2).
+3. **Hand-offs:** a "next step" record (on the session) is created when an event happens:
+   - document extracted → suggest Reader;
+   - evidence approved → suggest Analyst;
+   - claim verified → suggest Idea Lab.
+
+   Automatic running is off by default (cost); D-21 decides.
+4. Search by meaning indexes every record type through the existing `embeddings` table (add kinds: entity, context note, transcript segment).
+
+---
+
+## C6. Research Evaluation Specification
+
+### C6.1 Validation of the version 2 benchmark
+
+| Issue found | Fix |
+|---|---|
+| 30 questions in 10 categories (3 each) can't show category-level changes with confidence | Use it as a **regression and direction** benchmark. Report each dimension with a 95% bootstrap interval. Grow to 60 questions after the first two rounds |
+| Questions models already know can hide weak retrieval | ≥ 50% of questions on lesser-known topics, judged so by the experts; plus a **10-question hold-out** set never used while tuning |
+| The web and catalogues change between runs | Record every retrieved source per run. Judgements are cached by (question, source id), so later runs only need new sources judged |
+| Model randomness | 3 repeats per configuration; pinned model versions; report mean and range |
+| Human judging cost | Full human judging on one repeat; the other two get automated metrics plus spot checks of 10% |
+| Judge drift and disagreement | Written rubric with anchored examples; two independent judges; Cohen's κ ≥ 0.6 per dimension, else rubric revision; a third expert settles disagreements |
+| Cost collides with production limits | Run in the isolated evaluation environment (`ops.eval_agents` already uses an isolated database), with its own token cap and provider quota, never against the production daily budget |
+
+### C6.2 Automated metrics versus human judgements
+
+| Dimension | Automated (code, every repeat) | Human editorial judgement (one repeat) |
+|---|---|---|
+| Research relevance | — | Relevance 0–3 per shortlisted source, per sub-question |
+| Source diversity | Distinct `source_class` count; share non-scholarly; tier mix | — |
+| Regional discovery | Share of regional questions with ≥ 1 regional or state-class source; share of sources in an Indian language | Is the regional source actually the right one? (yes/no) |
+| Primary-source coverage | Share of gold must-find facts with a Tier 1 source retrieved (matched by gold source ids or URL) | Confirms matches the code couldn't make |
+| Historical accuracy | **Fabrication checks: 0 invented ids, quotes or numbers** (verbatim and seen-id checks) | Correctness of each proposed claim (correct, partly, wrong) |
+| Citation support | Citations exist and point to evidence in the run; 0 uncited factual sentences | Does the cited evidence support the sentence? (supports, partly, no) |
+| Contradiction detection | Recall against gold conflicts (by matched claims); count of conflict groups | False-conflict judgement |
+| Cultural context | Share of gold context points matched (keyword-assisted, low weight) | Rubric 0–3: perspective, terminology, sensitivity, colonial-record bias |
+| Research completeness | Sub-questions with evidence; must-find facts found; unfound facts reported as gaps | Were reported gaps real? (yes/no) |
+| Efficiency | Time, tokens and cost per run (`agent_runs`, usage log) | — |
+
+**Model-assisted pre-scoring** may draft human judgements only after its agreement with the experts reaches κ ≥ 0.6 on a calibration set. It is never the final score.
+
+### C6.3 Scoring and gates
+
+- Each dimension is scored 0–100 and reported separately. There is **no single blended score** to hide regressions.
+- **Hard gates** (any change failing one is rejected): fabrications = 0; uncited factual sentences = 0; citation support ≥ 90%; accuracy not lower than baseline beyond its interval.
+- **Soft targets** per phase are as in §A6, confirmed after the baseline.
+
+### C6.4 Process and cost
+
+- **Building the gold set:** two domain experts and one reviewer. About 2–3 hours per question (entities, must-find facts with sources, conflicts, context points, expected gaps), so about **60–90 expert hours** for 30 questions, plus 20 hours for the hold-out set and the rubric.
+- **One judged round:** about 30–40 minutes per question per judge, so about **30–40 hours for two judges**. Later rounds drop sharply thanks to the judgement cache.
+- **AI cost per round:** 30 questions × 3 repeats × the run's tokens. At today's Deep research ceiling of 200,000 tokens, that is up to about **18 million tokens per configuration**, nine times the production daily cap of 2 million. Money cost = tokens × the configured model prices (the app already computes this). Actual tokens per run are **Unknown** until the baseline.
+- **Cadence:** a baseline before P1 changes; a full round at each phase exit and before any model or provider change; a 10-question core subset for day-to-day iteration.
+- **Storage:** datasets in `tests/evaluation/datasets/` (versioned); results in `eval_runs` (existing); judgements in a new `eval_judgements` table (question, run, item, judge, dimension, score, note).
+
+---
+
+## C7. Migration and Backward Compatibility Plan
+
+### C7.1 Principles (from the repo)
+
+- Migrations only add things and are numbered after the latest (0017 today).
+- Every new table gets row-level security.
+- **Supabase is upgraded before merging** (the release order already in use).
+- Nothing runs automatically on deploy.
+- API changes add fields; nothing is removed from `/api/v1`.
+
+### C7.2 Planned migrations
+
+Numbers are assigned at build time.
+
+| # | Phase | Change | Backfill / compatibility |
+|---|---|---|---|
+| M1 | P0 | Row-level security on all 26 original tables (SR-02) | No data change; `ops.check` asserts RLS everywhere |
+| M2 | P0 | — (CR-01 to CR-04 are code-only) | Claims made inconsistent by CR-01 are **listed for review**, not changed |
+| M3 | P1 | `agent_runs.status` gains `waiting_for_review`; `pipeline_steps`; partial unique index for one active pipeline per session | Existing runs unaffected |
+| M4 | P1 | `fingerprint` on `agent_proposals`, `evidence`, `claims` + unique indexes | Backfill fingerprints. **Existing duplicates are kept**: colliding rows get `fingerprint || ':legacy:' || id` and are listed in a report. No row is deleted |
+| M5 | P1 | `sources.source_class`, `authority_role`; registry fields (access method, terms, rate limits, licence, tier rule: CF-05) | `source_class` defaults to `scholarly_work` for OpenAlex sources and `unknown` otherwise; existing `source_type` unchanged |
+| M6 | P1 | Entity tables (§C3.2) | Empty; optional "propose entities from existing sessions" job (proposals only) |
+| M7 | P2 | `evidence.language`, `script`, quality fields; `evidence_translations`; new claim types (`official_account`, `oral_account`, `tradition`); `conflict_groups` | `language` backfilled as `und`, then detected by a job (proposal-free metadata); existing claim types unchanged |
+| M8 | P2 | `document_chunks.ocr_confidence`; OCR job fields | Existing chunks: null = "not OCR" |
+| M9 | P3 | Governance: `sensitivity`, `consent_status`, `consent_records`, `usage_scope`, `rights_status`; `context_notes`; `claims.event_date`; `research_tasks` columns for access tasks | Defaults: sensitivity `none`, consent `not_required`, rights `unknown` |
+| M10 | P4 | `document_chunks.start_ms`, `end_ms`, speaker; media fields on `documents` | Existing chunks: null |
+| M11 | P1 | `research_results` (extends or replaces `research_briefs` through a view) | Existing briefs readable unchanged |
+| M12 | P1 | `eval_judgements` | — |
+
+### C7.3 Compatibility and rollout
+
+- **Old paths stay working:** "Run research" (Scout) and "Run Deep research" remain until the new pipeline beats them on the benchmark. Then they become pipeline profiles with the same buttons.
+- **Feature flags** (config): `PIPELINE_ENABLED`, per-provider enable switches, `TRANSLATION_ENABLED`, `OCR_ENABLED`. All default off in production until each phase exit.
+- **Rules R2–R7** apply to decisions made after release. Existing supported claims are re-checked by a read-only report ("would now need review"), and editors decide.
+- **Downgrades** exist for every migration, but drop new columns, so a backup comes first (existing guidance).
+- **Production data:** each migration is run with `--sql` preview, then applied by the owner, then `ops.check`.
+
+---
+
+## C8. Final Implementation Roadmap
+
+| Phase | Contents (in order) | Entry conditions | Exit criteria |
+|---|---|---|---|
+| **P0 — Trust and operations** (about 1–2 weeks of build time; each item small) | CR-01 to CR-04; RA-06 per D-01; SR-01 logging; SR-02 RLS (M1); SR-03 config; SR-04 Postgres CI; UX-07; `CLAUDE.md` refresh; review report for CR-01-affected claims | D-01 | §B11 regression tests pass on SQLite and Postgres; RLS check passes on Supabase; uploads survive a redeploy |
+| **P1 — Foundations** | Separate worker (D-08); fingerprints (M4) and pipeline steps (M3); model policy and Gemini schema checks; gold set and **baseline**; source class and registry (M5); entity model (M6) and resolver (S2); pipeline S1–S7 plus S8–S9 (reuse Deep research stages) plus R; depth profiles; one-active-run index | P0 done; D-07, D-08, D-09, D-16, D-19, D-20, D-24; expert panel engaged | Baseline recorded; fault-injection resume test passes; S1–S9 contracts' acceptance criteria pass; no regression on the hard gates |
+| **P2 — Sources and method** | Feasibility spikes per source class; polite fetcher; adapters in order of confirmed feasibility (digitised books and gazetteers, national portals, Crossref, Wikidata and Wikipedia at Tier 3, UNESCO); OCR; language fields, translations and multilingual search (M7, M8); S10–S14 and S17; rules R2, R3, R5 | P1 exit; D-03, D-04, D-10, D-11; spikes passed | Benchmark P2 targets met (primary coverage, regional discovery); rules tested |
+| **P3 — Knowledge, geography, culture** | Governance (M9) and community knowledge policy; S15; rules R4, R6, R7; Geographic Research (locations, map, region routing); timeline; connections; entity pages; Cultural Intelligence v1; access and field tasks; journey hand-offs; Discovery → session; Idea Lab extensions (S16) | P2 exit; D-13, D-15, D-21, D-25 | Question-to-idea journey without retyping; cultural-context target met; restricted material never leaks (tests) |
+| **P4 — Media and production** | Video Intelligence (M10; transcription per D-12); image and audio evidence; film, music and newspaper sources (D-18); rights workflow (D-14); ideas → projects; export (CF-11); Cultural Intelligence v2 | P3 exit; D-12, D-14, D-18 | Timestamped quotes verified; rights shown on all media in dossiers and ideas |
+| **Alongside** | SR-05 (per D-05), SR-06 to SR-13, UX items | — | — |
+
+**Critical path:** P0 → worker and fingerprints → entity model → pipeline S1–S9 → baseline-confirmed improvements → providers.
+
+The gold set (expert time) runs in parallel from the start of P1 and gates the end of P1.
+
+---
+
+## C9. Open Decisions and Approval Register
+
+### C9.1 Approvals requested now
+
+| # | Item | Status |
+|---|---|---|
+| AP-1 | This architecture (Part C) as the implementation blueprint | Awaiting approval |
+| AP-2 | Phase P0 scope (§C8) | Awaiting approval |
+| AP-3 | Governance rules R1–R7 and the four-concept model (§C4) | Awaiting approval |
+| AP-4 | Entity identity rules: no auto-merge (§C3.3) | Awaiting approval |
+| AP-5 | Evaluation process, including expert time (60–90 hours to build, about 30–40 hours per judged round) and an evaluation token budget (§C6.4) | Awaiting approval |
+
+### C9.2 Decisions
+
+| ID | Decision | Recommendation | Needed by |
+|---|---|---|---|
+| D-01 | Deep research source acceptance | Pause for approval, with "approve all" | P0 |
+| D-02 | Idea Lab inputs | Verified plus labelled disputed; update `CLAUDE.md` | P3 |
+| D-03 | Paid web search | Only after tiers and resolver exist (P2), capped, Tier 3 only | P2 |
+| D-04 | Team email for Crossref and Unpaywall | Yes, a shared team address | P2 |
+| D-05 | Per-project privacy | Before external collaborators join | Alongside |
+| D-06 | Cultural, Video and Geographic scope | **Settled: in scope** | — |
+| D-07 | AI models | Per-task models, pinned, benchmark-gated; stronger for S1–S6 and S10–S12 | P1 |
+| D-08 | Worker hosting | Separate Render background worker (paid) | P1 |
+| D-09 | Entity storage | Postgres tables | P1 |
+| D-10 | Fetching archives and government sites | API or bulk, then polite page fetching, then manual capture; respect terms | P2 |
+| D-11 | Translation | Spike model translation vs a government language service on the benchmark | P2 |
+| D-12 | Transcription | Spike on Indian-language samples | P4 |
+| D-13 | Maps | OpenStreetMap-based, within its usage policy | P3 |
+| D-14 | Rights scope | Metadata first, workflow later | P4 |
+| D-15 | Community knowledge and consent policy | Write and approve before oral history capture | P3 |
+| D-16 | Research standard of record | Adopt §A2, §A3 and Part C; record in `CLAUDE.md` | P1 |
+| D-17 | "Canon" | Verified claims and accepted dossier sections | — |
+| D-18 | Licensed newspaper archives | Decide in P4 with cost | P4 |
+| **D-19** | PostGIS | **Not yet**: lat/lon plus GeoJSON in v1; add PostGIS only if spatial queries need it | P1 |
+| **D-20** | Entity scope | **Workspace-wide**, with visibility following session access | P1 |
+| **D-21** | Hand-offs between steps | **Suggest by default**; automatic running per session setting later | P3 |
+| **D-22** | Rule R2 strictness | **Adopt**: Tier 3 never sole support | P2 |
+| **D-23** | Rule R5 (language competence) | **Adopt**, with the verifier's confirmation recorded | P2 |
+| **D-24** | Expert panel | Name 2–3 domain researchers and a reviewer; approve their hours | P1 |
+| **D-25** | First states for regional sources | Choose 3 states, from your current projects | P3 |
+
+### C9.3 Implementation readiness
+
+| Phase | Ready? | Blocking items |
+|---|---|---|
+| P0 | **Ready** | D-01 |
+| P1 | **Ready once decided** | D-07, D-08, D-09, D-16, D-19, D-20, D-24 (expert panel) |
+| P2 | Not ready | Feasibility spikes (U-06); D-03, D-04, D-10, D-11, D-22, D-23 |
+| P3 | Design-level | P2 exit; D-13, D-15, D-21, D-25 |
+| P4 | Design-level | D-12, D-14, D-18 |
+
+### C9.4 Main risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Indian archives offer no usable access (no API, restrictive terms) | High | High | Feasibility spikes first; manual capture and access tasks as first-class paths; partnerships later |
+| Expert time unavailable for the benchmark | Medium | High | Start the gold set in P1 week 1; core-10 subset |
+| Model quality on Indian-language text | Medium | High | Benchmark per language; translation stays an aid; R5 |
+| Pipeline complexity slows delivery | Medium | Medium | Reuse existing services; ship S1–S9 first; flags |
+| Cost growth (models, worker, providers) | Medium | Medium | Per-task models, eval budget separate from production, daily caps on every provider (SR-07) |
+| Restricted cultural knowledge leaks into outputs | Low (after P3) | High | §C4.6 enforcement plus tests; policy D-15 before capture |
+| Migration collisions with existing duplicates | Medium | Low | M4 keeps duplicates with legacy fingerprints and reports them |
+
+
+---
+
+# Part A — Product Alignment Review (version 2)
+
 ## A1. Product Vision Alignment Report
 
 **Vision (from the product itself):** *"Discover the world. Understand its stories. Find the cinema within them."* The governing rule: *never confuse a compelling story with a verified historical fact.*
@@ -46,7 +686,7 @@
 **Overall:** the product today is a **well-guarded scholarly-evidence workspace**. That is roughly 40% of the intended platform. It covers the evidence and dossier core well, but not the cultural, discovery, knowledge-graph, geographic, video and India-first source parts that make it *Research Room* rather than a citation manager. The existing core is the right foundation: the trust rules, the proposal model and the services layer should be kept and extended, not replaced.
 
 **What changes from version 1 of this audit:**
-- Cultural Intelligence, Video Intelligence and Geographic Research move from "optional, decide later" to **in scope, phased** (§A7).
+- Cultural Intelligence, Video Intelligence and Geographic Research move from "optional, decide later" to **in scope, phased** (§C8).
 - The entity model moves earlier, because almost every missing pillar depends on it.
 - The research agent gets a full operating specification (§A2) and an India-first source strategy (§A3).
 
@@ -89,7 +729,7 @@ The agent never decides what is true; people do.
 | 11 | **Corroboration** | For each claim, count *independent* supporting sources (using the shared-origin records) by tier | Code | Corroboration level per claim | **Partial**: shared-origin records exist (CF-01); not used to grade claims |
 | 12 | **Contradiction handling** | Detect disagreements (dates, names, causes, numbers, interpretations). Group them; record the point of disagreement and each side's sources; never reconcile silently | Model proposes; code stores conflict groups; editor decides status | Conflict groups; claims marked disputed | **Partial**: Analyst proposes contradictions; a later contradiction doesn't reset a verified claim (CR-01); no conflict groups |
 | 13 | **Gaps and coverage** | Per sub-question: sources found, evidence found, agreement, what is still unknown, and *what would close the gap* (a named source class, archive visit, interview, language expertise) | Code computes; model words it | Coverage report | **Partial**: brief "Gaps" section only (CR-02 risk) |
-| 14 | **Confidence** | Rule-based grade per claim and per sub-question from tier, independence, agreement and recency of review. Shown as text, never by colour only | Code | Confidence labels | **Missing** |
+| 14 | **Confidence** | Rule-based grade per claim and per sub-question from tier, independence, agreement and recency of review. Shown as text, never by colour only | Code | Confidence labels | **Partial**: editors set `confidence_level` with a rationale; no computed grade |
 | 15 | **Cultural context** | Note the communities concerned, their own accounts and terms, contested representations, sacred or restricted knowledge, consent needs, and colonial-record bias | Model proposes; person reviews | Cultural context notes linked to entities and claims | **Partial**: plan sensitivity notes only |
 | 16 | **Story opportunities** | From verified and (labelled) disputed claims: tensions, turning points, characters, places, visual and sound potential, unanswered questions as narrative hooks. Every element labelled verified, disputed, interpretation or speculation | Model proposes; editor shortlists | Idea Lab concepts linked to claims and entities | **Partial**: Idea Lab exists; label defects (CR-05); no link to entities or places |
 | 17 | **Escalation** | Stop and ask a person on conflicting authoritative sources, high-consequence uncertainty, sensitive cultural material, no credible evidence, or inaccessible key source | Code rules | Escalation notes | **Missing** |
@@ -182,7 +822,7 @@ The brief, Copilot, dossier and Idea Lab read from it.
 
 ## A4. Complete Product Capability Matrix
 
-"Phase" is the proposed roadmap phase (§A7).
+"Phase" is the proposed roadmap phase (§C8; the phase names are unchanged).
 
 | Pillar / module | Capability | State | Evidence or note | Phase |
 |---|---|---|---|---|
@@ -206,7 +846,7 @@ The brief, Copilot, dossier and Idea Lab read from it.
 | | Subject idea → new session | Missing | UX-02 | P3 |
 | | Regional and cultural discovery (events, anniversaries, new archival releases) | Missing | — | P4 |
 | **Source Registry** | Provider list | Partial | MM-04 | P2 |
-| | Source tiers on every source | Missing | — | P1 |
+| | Source tiers on every source | Partial (`source_type` exists; no rule uses it; no source class) | §C4.1 | P1 |
 | | Editable registry with access method, terms and licence | Missing (CF-05 open) | — | P2 |
 | **Evidence Centre** | PDF/DOCX upload, passages, verbatim quotes, locators | Current | — | — |
 | | Verification rules, citation audit, support check | Partial | CR-01, CR-03, CR-04 | P0 |
@@ -275,26 +915,13 @@ GitHub Actions: CI on SQLite; nightly Discovery trigger (cron)
 
 ### A5.4 Proposed changes
 
-All additive, on the current stack, each needing approval:
-
-1. **Schema** (migrations, each table with RLS):
-   - Source tier, class and access method on `sources`.
-   - `entities` (person, place, community, practice, work, organisation, event, period) with `entity_aliases` (script, language, spelling), coordinates and historical-name periods for places.
-   - `claim_entities`; `entity_relations`; `conflict_groups`.
-   - `access_tasks`; `media_assets` and `transcript_segments` (P4); `cultural_context_notes`; consent and rights fields.
-2. **Research pipeline:** `agents/research_pipeline.py`, the staged pipeline from §A2. It reuses the Scout's search loop per sub-question, plus the Deep research reading stages, writing a stored `ResearchResult`.
-3. **Provider framework:**
-   - Adapters behind `SourceProvider` with recorded-response tests.
-   - A routing table from source class to providers.
-   - A polite fetcher shared with the full-text service: robots, rate limits, and the DNS-rebinding fix (SR-10).
-4. **Worker:** the same code run as a separate Render background worker; the web process only enqueues.
-5. **Model policy:** a task-type map in configuration (planning and agent tool use, extraction, translation, judging); pinned versions; benchmark before any change.
-6. **Frontend:** entity pages, a timeline view, and a map view (open map library; tile provider per D-13). All within the Next.js app.
-7. **Not proposed:** a new database, a graph database, a new backend language, or replacing Supabase, Vercel or Render.
+Replaced by Part C: §C1 (components), §C3 (data model), §C7 (migrations).
 
 ---
 
 ## A6. Research Quality Benchmark
+
+> The process, scoring split, repeatability and cost are revised in §C6. The targets below still apply.
 
 **Purpose:** measure whether the research agent finds the *right* material, India-first, before and after every change. Runs deliberately (it costs money), never in CI. Results are recorded in `eval_runs` and shown on Admin.
 
@@ -358,55 +985,19 @@ All additive, on the current stack, each needing approval:
 
 ### A7.2 Revised roadmap
 
-| Phase | Goal | Contents | Depends on | Exit criteria |
-|---|---|---|---|---|
-| **P0 — Trust and operations** | Core rule and production safety hold | CR-01, CR-02, CR-03 (minimum), CR-04, RA-06 per D-01, SR-01 to SR-04, UX-07, `CLAUDE.md` refresh | D-01 | §B11 regression tests pass; RLS confirmed; uploads survive a redeploy |
-| **P1 — Foundations for real research** | Measure; set up the model, tiers, entities and worker | Benchmark v1 and baseline (§A6); model policy and Gemini schema checks (RA-03, AI-01); source tier and class schema; **core entity model** plus Wikidata resolver (stage 2); plan-driven, depth-scaled research per sub-question (RA-02, RA-04); memory of approved and rejected items (RA-11); separate worker (D-08); hard time limit (AI-03); prompt domain and injection rules (AI-02, AI-04) | D-07, D-08, D-09, D-16; researcher time for the gold set | Baseline recorded; entities resolved on gold questions; tiers on every source |
-| **P2 — India-first sources, wave 1, and research method** | Reach primary, regional and multilingual material; honest coverage | Feasibility spikes (§A3); provider framework, polite fetcher, editable registry (MM-04, CF-05); adapters for confirmed sources (digitised books and gazetteers, national portals as feasible, Crossref, Wikipedia and Wikidata as Tier 3, UNESCO); OCR (CF-12); multilingual search and original-script evidence (RA-10); corroboration, conflict groups, coverage, confidence, escalation (stages 11–14, 17); manual source search (UX-01) | P1; D-03, D-04, D-10, D-11 | Benchmark: primary-source coverage and regional discovery at P2 targets |
-| **P3 — Knowledge, Geographic Research, Cultural Intelligence v1** | Understanding and connections | Places with coordinates and historical names, and a map view (MM-03); timeline from dated claims; connections view (MM-05); Cultural Intelligence v1: communities, practices and languages as entities, context notes, perspectives, consent and restriction flags (MM-01); access tasks and field research capture; journey hand-offs (UX-02); claims grouped by status (CR-06); Idea Lab from entities, places, conflicts and gaps (CR-05, CR-07); state archives via the IGOD resolver for chosen states; oral history capture | P2; D-13, D-15 | Question-to-idea journey without retyping; benchmark cultural-context target met |
-| **P4 — Video Intelligence, media and creative development** | Media evidence and production readiness | Video Intelligence v1: upload or link, transcripts with timestamp locators, quotes as evidence, scene notes (MM-02); image and audio evidence; film and music source classes; newspapers per licensing; rights and clearance tracking; ideas → projects development; PDF/DOCX export (CF-11); Cultural Intelligence v2 (cross-project, community partners) | P3; D-12, D-14, D-18 | Video quotes verified by timestamp; rights status on media |
-| **Alongside, any phase** | Reliability | SR-05 (per D-05), SR-06 to SR-13; UX-03 to UX-06, UX-08 | — | — |
+Replaced by §C8.
 
 ---
 
 ## A8. Decision Register
 
-Status of every decision: **Open: awaiting your choice.** Each has a recommendation.
-
-| ID | Decision | Options | Recommendation and reason | Blocks |
-|---|---|---|---|---|
-| D-01 | Deep research source acceptance | (a) keep automatic acceptance, clearly disclosed; (b) pause for approval | **(b) with one-click "approve all"**: matches "agents propose, people decide" and the governance spec's human authority | P0 |
-| D-02 | Idea Lab inputs | (a) verified only; (b) verified plus disputed, labelled | **(b)**: contested history is often the story; disputed material is always labelled and can never be called fact. Update `CLAUDE.md` to match | P3 |
-| D-03 | Web search provider | None / paid API with budget | **Defer to P2 after tiers and the resolver exist**; then a capped budget, results Tier 3 only | P2 |
-| D-04 | Team email for Crossref and Unpaywall | Yes / no | **Yes, a shared team address** (not personal): better limits and coverage | P2 |
-| D-05 | Per-project privacy (CF-15) | Now / later | **Before onboarding external collaborators**; otherwise alongside | Alongside |
-| D-06 | Scope of Cultural, Video and Geographic | — | **Decided by your brief: in scope**, phased per §A7 | — |
-| D-07 | AI model spend | Stay on flash-lite / per-task models | **Per-task models**: stronger for planning and agent tool use, cheap for extraction; pinned; benchmark-gated | P1 |
-| D-08 | Worker hosting | In-process (today) / separate worker service | **Separate Render background worker** (paid) before P2 | P1 |
-| D-09 | Entity and knowledge storage | Postgres tables / graph database | **Postgres tables** (with pgvector): no new infrastructure; enough for connections and timelines | P1 |
-| D-10 | Fetching government and archive sites | API and bulk only / plus polite page fetching / plus manual capture | **All three, in that order of preference**, respecting robots and terms; no circumvention | P2 |
-| D-11 | Translation and transliteration | AI model via `llm_service` / government language service (Bhashini) / open Indic models | **Spike two options on the benchmark**; translations are always labelled aids | P2 |
-| D-12 | Video transcription | Hosted speech-to-text / self-hosted open model | **Spike in P3 on Indian-language samples** (accuracy per language, cost, privacy) | P4 |
-| D-13 | Map tiles and geocoding | OpenStreetMap-based / commercial | **OpenStreetMap-based with policy-compliant usage**; commercial only if limits bite | P3 |
-| D-14 | Rights and clearance scope | Metadata only / workflow | **Metadata first** (rights holder, licence, status), workflow later | P4 |
-| D-15 | Community knowledge and consent policy | — | **Write the policy before oral history capture**: consent record, attribution, restricted or sacred flags, takedown | P3 |
-| D-16 | Research standard of record | — | **Adopt §A2 (based on AG-004) and §A3** as Research Room's research spec once approved; record it in `CLAUDE.md` | P1 |
-| D-17 | "Canon" concept | New layer / map to verified claims | **Map to verified claims and accepted dossier sections**; no new layer | — |
-| D-18 | Licensed newspaper archives | None / subscribe | **Decide in P4** with cost and the benchmark need | P4 |
-
-**Unknowns that affect the plan:**
-- U-01: the cited Research Room spec is missing.
-- U-02: production run outcomes. A read-only query of `agent_runs` and `agent_proposals` would size the problems.
-- U-03: Render environment variables.
-- U-04: Gemini schema behaviour.
-- U-05: whether long runs survive Render's sleep.
-- New, **U-06:** access methods and terms for each India-first source class (to be settled by the P2 feasibility spikes).
+Replaced by §C9.
 
 ---
 
 # Part B — Codebase Audit (version 1, 2026-12-04)
 
-The verified findings below are unchanged. **Priorities and phases given in Part B are replaced by §A7**, and sections B9–B11 are replaced by Part A (§A5, §A7, §A6).
+The verified findings below are unchanged. **Priorities and phases given in Part B are replaced by §C8**, and sections B9–B11 are replaced by Parts A and C.
 
 **Labels in Part B:** Verified = confirmed in code (file and line given); Suspected = likely, not yet confirmed by running it; Unknown = needs data or access the audit didn't have.
 
@@ -443,7 +1034,7 @@ Research Room is a working, well-guarded product for one part of the intended jo
 |---|---|---|---|---|---|---|---|---|
 | Works | Partial | Partial (scholarly only) | Works | Works (manual steps) | Mostly missing | Partial | Works | Partial |
 
-**Recommendation:** see the revised roadmap in §A7.
+**Recommendation:** see the final roadmap in §C8.
 
 ---
 
@@ -553,7 +1144,7 @@ How a request flows: the browser calls a server action (`web/src/app/actions.ts`
 - **no links between claims** (contradictions exist only through evidence);
 - **no timeline** (dates are free text);
 - **no tags** beyond session categories;
-- **no source tier** (primary, scholarly, discovery);
+- source *classification* exists (`source_type`), but no rule uses it and there's no source class (correction in Part C);
 - provenance is free text.
 
 Evidence is attached to a *source*, so it appears in every session that shares the source. That may be intended, but it isn't documented.
@@ -631,7 +1222,7 @@ Each entry gives the location, root cause, impact, recommended fix, dependencies
 - *Location:* `integrations/sources/` (OpenAlex only); `source_service.get_provider`; registry seed.
 - *Root cause:* Phase 0 scope; Crossref deferred (CF-08) pending your approval to send an email address.
 - *Impact:* the agent can't reach most material for Indian cultural, regional, archival, film and oral-history questions.
-- *Fix:* see §A5. A provider interface with several adapters, a source tier on every source, and routing by the plan's source priorities.
+- *Fix:* see §C1 and §A3. A provider interface with several adapters, a source tier on every source, and routing by the plan's source priorities.
 - *Dependencies:* D-03 (paid web search and budget), D-04 (email for Crossref and Unpaywall); RA-07 first, to measure the gain.
 - *AC:* on the benchmark, a higher share of relevant sources and of Tier 1 (primary) sources than with OpenAlex alone; every source shows its tier and provider.
 
@@ -711,13 +1302,13 @@ Each fix gets a test.
 
 ## B9. Recommended Product Architecture
 
-Replaced by §A5 (Revised Technical Architecture).
+Replaced by §A5 (actual architecture and reference fit) and Part C (§C1, §C3, §C7).
 
 ---
 
 ## B10. Prioritised Improvement Roadmap
 
-Replaced by §A7 (roadmap) and §A8 (decision register).
+Replaced by §C8 (roadmap) and §C9 (decisions and approvals).
 
 ---
 
@@ -742,4 +1333,4 @@ Replaced by §A7 (roadmap) and §A8 (decision register).
 10. Ideation refuses mixed or disputed-only citations for factual labels (CR-05).
 11. The real Pydantic schemas serialise for the Gemini endpoint (AI-01).
 
-**Research quality benchmark and phase exit criteria:** see §A6 and §A7.2.
+**Research quality benchmark and phase exit criteria:** see §C6, §A6 (targets) and §C8.

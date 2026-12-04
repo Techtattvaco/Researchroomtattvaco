@@ -13,6 +13,13 @@ All notable changes to Research Room are recorded here.
     - roadmap P0–P4, with Cultural Intelligence, Video Intelligence and Geographic Research in scope;
     - decision register.
   - **Part B, codebase audit:** verified findings with file references.
+  - **Part C, final architecture and implementation readiness:**
+    - the research pipeline as a resumable state machine, with contracts for all 17 stages;
+    - a shared data and entity model with no automatic merges;
+    - evidence and source governance rules R1–R7;
+    - a cross-module integration map;
+    - the evaluation spec, separating automated metrics from expert judgements;
+    - a migration and compatibility plan, the final roadmap and an approval register.
 - The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research
