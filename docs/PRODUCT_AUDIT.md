@@ -1058,6 +1058,58 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 ---
 
+### C8.3 P0 execution plan
+
+**Gate status (checked 2026-12-04, from the repository only):**
+
+| Gate | Status | Evidence |
+|---|---|---|
+| AP-1 architecture | **Not approved** | §C9.1 says "Awaiting approval"; no approval recorded anywhere in the repository |
+| AP-2 P0 build | **Not authorised** | §C9.1 says "Awaiting authorisation" |
+| D-01, D-28, D-32 | **Not decided** | Each has a recommendation only (§C9.2) |
+| U-03, U-07, U-08, U-10 | **Not cleared** | Each needs dashboard or database access the engineering session doesn't have (§C9.3) |
+
+**No P0 code has been written.** This plan becomes actionable when the product owner records AP-1 and AP-2 (for example, as a dated line in §C9.1 or a comment on the pull request). Tasks marked **needs D-xx** stay blocked until that decision is recorded, even after AP-2.
+
+**How every task is delivered:**
+- **Branch and review:** one branch and pull request per task (or per small group), never merged by its author.
+- **Checks:** pyflakes, `pytest` on SQLite and Postgres, and the web build if `web/` changes.
+- **Records:** `CHANGELOG.md` and this tracker updated.
+- **Owner:** engineering builds; the product owner reviews and merges.
+- **Completion evidence:** the merged pull request, the CI run showing the named tests passing, and, for migrations, the `alembic upgrade head --sql` preview attached to the pull request.
+- **Migrations:** additive only, numbered from 0018, never run on deploy. Each new Postgres table has row-level security enabled in the same migration.
+- **Rollback:**
+  - code: redeploy the previous version (the database stays ahead, which is supported);
+  - additive migrations: leave in place or restore from the pre-migration backup (§C8 P0 row).
+- **No weakening:** evidence-rule fixes have no feature flag that would let a rule be switched off. Flags are used only for limits and new refusals, so they can be relaxed without touching evidence rules.
+
+**Order and tasks:**
+
+| # | Task (finding) | Files and services | Depends on; migration | Acceptance tests (to write) | Rollback and verification |
+|---|---|---|---|---|---|
+| T1 | **Postgres in CI** (SR-04) | `.github/workflows/checks.yml` (reconcile with the uncommitted `ci.yml` in the main checkout, with its author) | AP-2; none | The CI job runs the full suite on Postgres 17 and fails the check on failure | Revert the workflow. Verify: one green Postgres run on the pull request |
+| T2 | **Logging and redaction** (SR-01) | `core/logging_config.py`, `api/main.py` startup | T1; none | A line containing a Google key, `sb_secret_…`, a bare JWT or a bearer token is masked; `LOG_FORMAT=json` emits JSON | Revert. Verify: tests, plus local startup logs |
+| T3 | **Contradiction un-verifies** (CR-01) | `services/evidence_service.py` (`link_evidence`), audit log | T1; none | Supported claim + new contradicting link → `pending_review` (or `disputed` when the rules allow), audited. The dossier and Idea Lab drop it from verified material. A supporting link changes nothing | Revert. Verify: tests; read-only report of claims affected in the past (T14) |
+| T4 | **Strict gap sentences** (CR-02) | `services/copilot_grounding.py`, `services/brief_service.py`; prompt version bump and `python -m prompts.lock` only if prompt text changes | T1; none | "Not found in the sources, but in 1857 X happened" is removed in Copilot and the brief; a plain gap sentence is kept; dates, numbers and extra clauses after the prefix are removed | Revert. Verify: tests |
+| T5 | **Minimum Analyst basis** (CR-03, P0 part) | `services/ai_assist_service.py`, `agents/analyst.py`; review UI shows the basis (`web/`) | T1; none | A basis under the minimum (proposed: 8 words, or the whole source sentence if shorter) is refused with a reason; the reviewer sees the basis | Revert. Verify: tests, web build |
+| T6 | **Server-side AI suggestions** (CR-04) | `services/ai_assist_service.py`, `api/evidence.py` (check moves into the service), new `ai_claim_suggestions` table | T5; **migration 0018** (new table, row-level security) | A forged payload is refused; evidence from another session is refused; import is by suggestion id, in one transaction; an existing API client still gets a clear error, not a crash | Revert code; the table can stay. Verify: tests on both databases |
+| T7 | **Job fencing** (SR-14; §C2.3 protocol) | `agents/jobs.py` (`_claim`, `_finish`, heartbeat, orphan recovery), `core/models.py`, new `job_attempts` | T1; **migration 0019** (`lease_token`, `lease_expires_at` on `jobs`; `job_attempts`) | §C2.3 AC 2 (a stale worker can't change a row) and AC 7 (a)–(e) lease loss, run on Postgres with injected delays; existing job tests unchanged | Revert code; the columns stay, nullable. Verify: Postgres CI run |
+| T8 | **Row-level security by migration** (SR-02) | **migration 0020**: enable row-level security on the 26 tables from 0001–0009 (no-op where already on); `ops/check.py` reports any table without it | T1. **Deployment blocked by U-07, U-08, U-10** | A fresh Postgres built from migrations has row-level security on every table; `ops.check` fails on a table without it; the API still works under the expected role | Metadata-only migration: downgrade is allowed. Verify: CI on a fresh database; `ops.check` |
+| T9 | **Upload limit before parsing** (SR-11) | `api/documents.py`, `services/document_service.py`, `services/fulltext_service.py` | T1; none | An oversized `Content-Length` is refused before reading the body; a lying or missing header is stopped while streaming; a normal upload still works | Revert. Verify: tests |
+| T10 | **Cost cap counts every provider** (SR-07) | `services/llm_service.py` (prices for the fallback provider; an unknown price counts at the highest configured price, so it never counts as $0) | T1; none | A fallback call adds a non-zero cost; the cap trips on fallback-only usage | Revert. Verify: tests |
+| T11 | **Budget share and reservations** (§C8.2) | `services/llm_service.py`, `services/usage_service.py`, new `ai_budget_reservations`; settings `AI_USER_DAILY_SHARE`, `AI_SHARED_RESERVE` | T10; **needs D-28 and D-32**; **migration 0021** | §C8.2 budget tests (a)–(f); a person's share and the reserve are applied with `actor_id` from `ai_usage_logs` | Setting the share to 1.0 disables share enforcement without code changes. Verify: Postgres concurrency tests |
+| T12 | **Per-person rate limits** (D-28) | New `services/rate_limit_service.py`, counted from existing rows (`ai_usage_logs.actor_id`, `jobs.actor`, documents) so no table is needed; applied in the services that start AI work or uploads | T1; **needs D-28** | Request 31 within 10 minutes is refused with a plain message and a retry time; upload 21 within an hour is refused; one active run per person, plus one per session | Flag `RATE_LIMITS_ENABLED` (default on). Verify: tests |
+| T13 | **Deep research source gate** (RA-06) | `agents/deep_research.py`, `services/research_service.py` or `proposal_service.py`, the Deep research page (`web/`) | T1; **needs D-01** | With the recommended option, the run pauses at the shortlist; nothing is accepted until a person approves (one click for all); the page states this | Revert. Verify: tests, web build, a browser check locally |
+| T14 | **Configuration refusals** (SR-03), in two releases | `config.py`, `ops/check.py` | T1. **Deployment of the refusal blocked by U-03** | Release 1: `ops.check` warns on missing `SUPABASE_URL`, `FILE_STORAGE=supabase` with its secret key, `API_CORS_ORIGINS`, `CRON_SECRET`. Release 2: production refuses to start without them | Release 1 is harmless. Release 2 is reverted by redeploying. Verify: tests for each missing value |
+| T15 | **Clean-up** (UX-07; CR-01 report; `CLAUDE.md`) | `web/src/app/research/[id]/copilot/copilot-chat.tsx:105` ("classic app"); read-only `ops` report listing claims that were supported while contradicted; `CLAUDE.md` refresh (its pyflakes command still names `app.py`, `app_pages` and `ui`, removed with Streamlit) | T3; none | Text removed; the report changes no data | Revert. Verify: web build; the report runs read-only |
+| T16 | **Backup and restore rehearsal** (U-08, U-10) | `ops/backup.py`, runbook in `docs/` | Owner access to Supabase; none | Restore one backup to a scratch database; `ops.check` passes on it | Operational task, no rollback. Evidence: dated record of the rehearsal |
+
+**What can start on AP-2 alone:** T1–T10, T14 (release 1) and T15. T11 and T12 also need D-28 (and T11 needs D-32); T13 needs D-01.
+
+**Baseline before any P0 change** (run 2026-12-04 on `b8d31f7` plus this plan; SQLite only): `pytest`: 525 passed, 1 skipped (needs `RR_TEST_POSTGRES_URL`), 16 deselected (live tests, not run). pyflakes on the existing paths: no findings. Postgres hasn't been run locally; that is T1.
+
+**Exit for P0 (from §C8):** all tests above pass on SQLite and Postgres; the §B11 regression tests pass; T16 is done once. Then the product owner decides on deployment. Migrations 0018–0021 are applied by hand, after a verified backup, never on deploy.
+
 ## C9. Open Decisions, Approvals, Blockers and Readiness
 
 ### C9.1 Sign-off register

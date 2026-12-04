@@ -45,6 +45,7 @@ All notable changes to Research Room are recorded here.
     - budget reservations under a database lock in P0, deferrable only under D-32's conditions;
     - proposed acceptance tests for consent, rights, lease loss and concurrent budget checks (none written or run);
     - sign-off register split into architecture approval, P0 authorisation, owner decisions with owners, and operational blockers with required actions.
+  - **P0 execution plan (§C8.3):** 16 ordered tasks, each with files, dependencies, migrations, tests, rollback and verification. It also records the gate check: P0 is not yet authorised, so no code has been written.
 - The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research

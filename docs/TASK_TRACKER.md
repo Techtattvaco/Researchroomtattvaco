@@ -199,6 +199,8 @@ Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting sign-off** (`PRO
 | P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |
 | P4 | Video Intelligence, media evidence, film, music and newspaper sources, rights and clearance, Cultural Intelligence v2 | P4 | Not started | Video quotes verified by timestamp |
 
+**P0 execution plan:** tasks T1–T16 in `PRODUCT_AUDIT.md` §C8.3. Gate check on 2026-12-04: AP-1 not approved, AP-2 not authorised, D-01, D-28 and D-32 not decided, and U-03, U-07, U-08 and U-10 not cleared, so **no P0 code has been written**.
+
 Open decisions: D-01 to D-32 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has an owner role and a recommendation in `PRODUCT_AUDIT.md` §C9.2. P0 build needs D-01, D-28 and D-32 decided; P0 **deployment** also needs blockers U-03 (Render settings), U-07 (database role), U-08 (backups) and U-10 (restore rehearsal) cleared, each with a required action in §C9.3. The P0 estimate is provisional.
 
 Release boundaries (hard gates, `PRODUCT_AUDIT.md` §C8.1):
