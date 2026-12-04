@@ -6,8 +6,12 @@
   flagged and such candidates can't be imported.
 - A basis must be at least ``MIN_BASIS_WORDS`` words, unless it is a whole sentence of the
   excerpt or the whole excerpt (CR-03). The same rule applies to the Analyst's proposals.
-- ``import_candidates`` creates the chosen claims as AI-extracted, *pending
-  review*, linked to the excerpt. A person must still verify them.
+- The suggestions are stored (``AIClaimSuggestion``) when the model returns them (CR-04).
+- ``import_suggestions`` creates the chosen ones, by suggestion id and position, as
+  AI-extracted, *pending review*, linked to the excerpt, in one transaction. The claim text
+  comes from the stored suggestion, never from the browser; the basis is checked again here
+  against the excerpt as it is now; each candidate can be imported once. A person must still
+  verify the claims.
 - ``check_support`` stores a second opinion on a claim–evidence link. It never
   changes the link or the claim status.
 """
@@ -21,8 +25,8 @@ from datetime import datetime, timezone
 
 from core.database import session_scope
 from core.enums import ClaimOrigin, ClaimStatus, ClaimType, EvidenceRelationship
-from core.models import Claim, ClaimEvidence
-from core.access import requires
+from core.models import AIClaimSuggestion, Claim, ClaimEvidence, Evidence
+from core.access import current_actor, requires
 from prompts import CLAIM_EXTRACTION, EVIDENCE_SUPPORT
 from prompts.claim_extraction import CandidateClaim
 from repositories import audit_repository as audit
@@ -45,6 +49,7 @@ class ExtractionResult:
     candidates: tuple[CandidateView, ...]
     usage_log_id: int
     model: str
+    suggestion_id: int
 
 
 def _normalise(text: str) -> str:
@@ -100,12 +105,17 @@ def extract_claims(evidence_id: int, llm: LLMService | None = None) -> Extractio
         locator=locator_text(ev.locator_type, ev.locator_value) or "not recorded",
         excerpt=ev.excerpt,
     )
-    return ExtractionResult(
-        evidence_id,
-        tuple(CandidateView(c, basis_problem(c.excerpt_basis, ev.excerpt) is None) for c in run.output.claims),
-        run.usage_log_id,
-        run.model,
-    )
+    views = tuple(CandidateView(c, basis_problem(c.excerpt_basis, ev.excerpt) is None) for c in run.output.claims)
+    actor = current_actor()
+    with session_scope() as s:
+        suggestion = AIClaimSuggestion(evidence_id=evidence_id, research_session_id=session_id,
+                                       ai_usage_log_id=run.usage_log_id,
+                                       created_by=actor.user_id if actor else None,
+                                       candidates=[c.model_dump() for c in run.output.claims], imported=[])
+        s.add(suggestion)
+        s.flush()
+        suggestion_id = suggestion.id
+    return ExtractionResult(evidence_id, views, run.usage_log_id, run.model, suggestion_id)
 
 
 def _session_for_evidence(evidence_id: int) -> int | None:
@@ -116,31 +126,61 @@ def _session_for_evidence(evidence_id: int) -> int | None:
         return ev.captured_in_session_id if ev else None
 
 
+MAX_IMPORT = 20
+
+
 @requires("research.write")
-def import_candidates(research_session_id: int, evidence_id: int,
-                      candidates: list[CandidateClaim], usage_log_id: int) -> list[int]:
-    created = []
-    for c in candidates:
-        claim_id = evidence_service.create_claim(
-            ClaimInput(research_session_id=research_session_id, claim_text=c.claim_text,
-                       claim_type=ClaimType(c.claim_type)),
-            origin=ClaimOrigin.AI_EXTRACTED, ai_usage_log_id=usage_log_id,
-        )
-        note = f"AI-extracted. Basis in excerpt: “{c.excerpt_basis}”."
-        if c.is_opinion:
-            note += " The excerpt presents this as the author's view."
-        if c.uncertainty_note:
-            note += f" Uncertainty: {c.uncertainty_note}"
-        evidence_service.link_evidence(LinkInput(
-            claim_id=claim_id, evidence_id=evidence_id,
-            relationship=EvidenceRelationship(c.relationship), reviewer_notes=note[:2000],
-        ))
-        with session_scope() as s:
-            claim = s.get(Claim, claim_id)
-            claim.verification_status = ClaimStatus.PENDING_REVIEW.value
+def import_suggestions(research_session_id: int, suggestion_id: int, indices: list[int], *,
+                       evidence_id: int | None = None) -> list[int]:
+    """Import chosen AI suggestions (by position) as pending-review AI-extracted claims.
+
+    All or nothing: one transaction, so a refused candidate leaves nothing half-imported.
+    ``evidence_id``, when given (the API's path), must be the excerpt the suggestions came from."""
+    get_session(research_session_id)  # exists and visible to the caller
+    chosen = sorted(set(indices))
+    if not chosen or len(chosen) > MAX_IMPORT:
+        raise evidence_service.RuleViolation(f"Choose between 1 and {MAX_IMPORT} suggestions to import.")
+    with session_scope() as s:
+        suggestion = s.get(AIClaimSuggestion, suggestion_id)
+        if suggestion is None:
+            raise NotFoundError(f"Suggestion {suggestion_id} not found")
+        if suggestion.research_session_id not in (None, research_session_id):
+            raise evidence_service.RuleViolation("These suggestions belong to another research session.")
+        if evidence_id is not None and evidence_id != suggestion.evidence_id:
+            raise evidence_service.RuleViolation("These suggestions were made for a different excerpt.")
+        ev = s.get(Evidence, suggestion.evidence_id)
+        if ev is None:
+            raise NotFoundError(f"Evidence {suggestion.evidence_id} not found")
+        stored = list(suggestion.candidates or [])
+        done = set(suggestion.imported or [])
+        created = []
+        for i in chosen:
+            if not 0 <= i < len(stored):
+                raise evidence_service.RuleViolation(f"There is no suggestion number {i + 1}.")
+            if i in done:
+                raise evidence_service.RuleViolation(f"Suggestion {i + 1} has already been imported.")
+            c = CandidateClaim(**stored[i])
+            problem = basis_problem(c.excerpt_basis, ev.excerpt)
+            if problem:
+                raise evidence_service.RuleViolation(f"“{c.claim_text[:80]}” can't be imported: {problem}.")
+            claim_id = evidence_service.create_claim_in(
+                s, ClaimInput(research_session_id=research_session_id, claim_text=c.claim_text,
+                              claim_type=ClaimType(c.claim_type)),
+                origin=ClaimOrigin.AI_EXTRACTED, ai_usage_log_id=suggestion.ai_usage_log_id)
+            note = f"AI-extracted. Basis in excerpt: “{c.excerpt_basis}”."
+            if c.is_opinion:
+                note += " The excerpt presents this as the author's view."
+            if c.uncertainty_note:
+                note += f" Uncertainty: {c.uncertainty_note}"
+            evidence_service.link_evidence_in(s, LinkInput(
+                claim_id=claim_id, evidence_id=ev.id,
+                relationship=EvidenceRelationship(c.relationship), reviewer_notes=note[:2000]))
+            s.get(Claim, claim_id).verification_status = ClaimStatus.PENDING_REVIEW.value
             audit.record(s, "claim.ai_imported", "claim", claim_id,
-                         {"evidence_id": evidence_id, "ai_usage_log_id": usage_log_id})
-        created.append(claim_id)
+                         {"evidence_id": ev.id, "ai_usage_log_id": suggestion.ai_usage_log_id,
+                          "suggestion_id": suggestion.id, "position": i})
+            created.append(claim_id)
+        suggestion.imported = sorted(done | set(chosen))  # reassigned so the JSON change is saved
     return created
 
 

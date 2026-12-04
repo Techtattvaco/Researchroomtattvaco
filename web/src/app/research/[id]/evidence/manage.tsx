@@ -78,7 +78,7 @@ export function AddClaimForm({ sessionId }: { sessionId: number }) {
 export function SuggestClaims({ sessionId, evidenceId }: { sessionId: number; evidenceId: number }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ usageLogId: number; candidates: ExtractedClaim[] } | null>(null);
+  const [result, setResult] = useState<{ suggestionId: number; candidates: ExtractedClaim[] } | null>(null);
   const [chosen, setChosen] = useState<number[]>([]);
   const [done, setDone] = useState(false);
 
@@ -91,8 +91,8 @@ export function SuggestClaims({ sessionId, evidenceId }: { sessionId: number; ev
             setError(null);
             const res = await extractClaims(evidenceId);
             if (res.error) setError(res.error);
-            else if (res.candidates && res.usageLogId) {
-              setResult({ usageLogId: res.usageLogId, candidates: res.candidates });
+            else if (res.candidates && res.suggestionId) {
+              setResult({ suggestionId: res.suggestionId, candidates: res.candidates });
               setChosen(res.candidates.map((c, i) => (c.basis_found ? i : -1)).filter((i) => i >= 0));
             }
           })}>
@@ -118,7 +118,7 @@ export function SuggestClaims({ sessionId, evidenceId }: { sessionId: number; ev
       ))}
       {chosen.length > 0 && (
         <ActionButton label={`Import ${chosen.length}`} action={async () => {
-          const res = await importClaims(sessionId, evidenceId, result.usageLogId, chosen.map((i) => result.candidates[i]));
+          const res = await importClaims(sessionId, evidenceId, result.suggestionId, chosen.map((i) => result.candidates[i].index));
           if (!res?.error) setDone(true);
           return res;
         }} />

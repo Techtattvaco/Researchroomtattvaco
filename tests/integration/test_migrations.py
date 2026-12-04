@@ -15,6 +15,7 @@ EXPECTED_TABLES = {
     "citations", "dossiers", "ideas", "idea_claims", "discovery_items",
     "source_registry_entries", "audit_logs", "ai_usage_logs", "research_plans", "session_sources",
     "agent_runs", "agent_steps", "agent_proposals", "copilot_messages", "jobs", "embeddings", "eval_runs", "research_briefs",
+    "ai_claim_suggestions",
 }
 
 

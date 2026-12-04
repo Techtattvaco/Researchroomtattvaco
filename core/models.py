@@ -913,3 +913,22 @@ class ResearchBrief(CreatedAtMixin, Base):
     content: Mapped[str] = mapped_column(Text)  # the checked brief as text, with [Q<id>] markers
     data: Mapped[dict[str, Any]] = mapped_column(default=dict)
     ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))
+
+
+class AIClaimSuggestion(CreatedAtMixin, Base):
+    """One batch of AI-suggested claims for an excerpt, stored when the model returns them (CR-04).
+
+    Claims are imported by this row's id and a candidate's position, never from text the browser
+    sends, so an "AI-extracted" label always matches what the model actually suggested. Each
+    candidate keeps its claim text, type, relationship, quoted basis and notes. ``imported``
+    lists the positions already imported, so a candidate can be imported only once."""
+
+    __tablename__ = "ai_claim_suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    evidence_id: Mapped[int] = mapped_column(fk("evidence.id", "CASCADE"), index=True)
+    research_session_id: Mapped[int | None] = mapped_column(fk("research_sessions.id", "CASCADE"))
+    ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))
+    created_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    candidates: Mapped[list[Any]] = mapped_column(default=list)
+    imported: Mapped[list[Any]] = mapped_column(default=list)

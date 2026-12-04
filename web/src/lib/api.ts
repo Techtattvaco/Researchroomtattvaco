@@ -370,7 +370,7 @@ export type Library = {
 
 export type ExtractedClaim = {
   claim_text: string; claim_type: string; is_opinion: boolean; relationship: string; excerpt_basis: string;
-  uncertainty_note: string; basis_found: boolean;
+  uncertainty_note: string; basis_found: boolean; index: number;
 };
 
 export type SourceItemFull = {

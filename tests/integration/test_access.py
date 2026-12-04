@@ -59,7 +59,7 @@ GUARDED = {
                                   "create_claim": "research.write", "link_evidence": "research.write",
                                   "set_verification": "research.write", "unlink_evidence": "research.write",
                                   "edit_claim_text": "research.write"},
-    "services.ai_assist_service": {"extract_claims": "research.write", "import_candidates": "research.write",
+    "services.ai_assist_service": {"extract_claims": "research.write", "import_suggestions": "research.write",
                                    "check_support": "research.write"},
     "services.document_service": {"upload_document": "research.write", "evidence_from_chunk": "research.write",
                                   "delete_document": "editorial.decide"},

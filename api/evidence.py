@@ -73,8 +73,13 @@ class PassageEvidence(_Body):
 
 
 class ImportClaims(_Body):
-    usage_log_id: int
-    candidates: list[CandidateClaim] = Field(min_length=1, max_length=20)
+    """Claims are imported by stored suggestion and position (CR-04). ``usage_log_id`` and
+    ``candidates`` are the old, browser-supplied form: still accepted as fields so an out-of-date
+    page gets a clear message instead of a validation error, but never used."""
+    suggestion_id: int | None = None
+    indices: list[int] = Field(default_factory=list, max_length=20)
+    usage_log_id: int | None = None
+    candidates: list[CandidateClaim] | None = None
 
 
 class Classification(_Body):
@@ -171,20 +176,19 @@ def extract_claims(evidence_id: int, actor: Actor = person) -> dict:
     """AI-suggested claims from one excerpt. Nothing is stored until imported."""
     with acting_as(actor):
         result = ai_assist_service.extract_claims(evidence_id)
-        return {"usage_log_id": result.usage_log_id, "model": result.model,
-                "candidates": [{**c.candidate.model_dump(), "basis_found": c.basis_found} for c in result.candidates]}
+        return {"suggestion_id": result.suggestion_id, "usage_log_id": result.usage_log_id, "model": result.model,
+                "candidates": [{**c.candidate.model_dump(), "basis_found": c.basis_found, "index": i}
+                               for i, c in enumerate(result.candidates)]}
 
 
 @router.post("/research/sessions/{session_id}/evidence/{evidence_id}/import-claims", status_code=201)
 def import_claims(session_id: int, evidence_id: int, body: ImportClaims, actor: Actor = person) -> dict:
+    if body.suggestion_id is None:
+        raise RuleViolation("This page is out of date: AI claims are now imported from the stored suggestions. "
+                            "Reload the page and ask for suggestions again.")
     with acting_as(actor):
-        ev = evidence_service.get_evidence(evidence_id)
-        for c in body.candidates:  # the quoted basis must still be in the excerpt, and long enough
-            problem = ai_assist_service.basis_problem(c.excerpt_basis, ev.excerpt)
-            if problem:
-                raise RuleViolation(f"“{c.claim_text[:80]}” can't be imported: {problem}.")
-        return {"claim_ids": ai_assist_service.import_candidates(session_id, evidence_id, body.candidates,
-                                                                 body.usage_log_id)}
+        return {"claim_ids": ai_assist_service.import_suggestions(session_id, body.suggestion_id, body.indices,
+                                                                  evidence_id=evidence_id)}
 
 
 # --- Sources: classification, quality, shared origins --------------------------------------------

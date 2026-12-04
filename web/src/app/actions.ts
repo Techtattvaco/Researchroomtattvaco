@@ -213,16 +213,17 @@ export async function supportCheck(linkId: number): Promise<ActionState & { mess
   return { message: `AI second opinion: ${res.data.assessment.replaceAll("_", " ")}` };
 }
 
-export async function extractClaims(evidenceId: number): Promise<{ error?: string; usageLogId?: number; candidates?: import("@/lib/api").ExtractedClaim[] }> {
-  const res = await apiPost<{ usage_log_id: number; candidates: import("@/lib/api").ExtractedClaim[] }>(`/evidence/${id(evidenceId)}/extract-claims`);
-  return res.ok ? { usageLogId: res.data.usage_log_id, candidates: res.data.candidates } : { error: res.error.message };
+export async function extractClaims(evidenceId: number): Promise<{ error?: string; suggestionId?: number; candidates?: import("@/lib/api").ExtractedClaim[] }> {
+  const res = await apiPost<{ suggestion_id: number; candidates: import("@/lib/api").ExtractedClaim[] }>(`/evidence/${id(evidenceId)}/extract-claims`);
+  return res.ok ? { suggestionId: res.data.suggestion_id, candidates: res.data.candidates } : { error: res.error.message };
 }
 
-export async function importClaims(sessionId: number, evidenceId: number, usageLogId: number,
-                                   candidates: import("@/lib/api").ExtractedClaim[]): Promise<ActionState> {
-  const clean = candidates.map(({ basis_found: _drop, ...c }) => c); // eslint-disable-line @typescript-eslint/no-unused-vars
+// Claims are imported from the suggestions the server stored, by position: the page never sends claim text.
+export async function importClaims(sessionId: number, evidenceId: number, suggestionId: number,
+                                   indices: number[]): Promise<ActionState> {
   return done(await apiPost(`/research/sessions/${id(sessionId)}/evidence/${id(evidenceId)}/import-claims`, {
-    usage_log_id: usageLogId, candidates: clean,
+    suggestion_id: id(suggestionId),
+    indices: indices.map((i) => { if (!Number.isInteger(i) || i < 0) throw new Error("Invalid choice"); return i; }),
   }));
 }
 

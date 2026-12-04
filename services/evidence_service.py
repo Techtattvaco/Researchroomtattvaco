@@ -156,53 +156,65 @@ def get_evidence(evidence_id: int) -> EvidenceItem:
 def create_claim(data: ClaimInput, *, origin: ClaimOrigin = ClaimOrigin.MANUAL,
                  ai_usage_log_id: int | None = None) -> int:
     with session_scope() as s:
-        claim = Claim(research_session_id=data.research_session_id, claim_text=data.claim_text,
-                      claim_type=data.claim_type.value, origin=origin.value,
-                      ai_usage_log_id=ai_usage_log_id)
-        s.add(claim)
-        s.flush()
-        audit.record(s, "claim.created", "claim", claim.id,
-                     {"research_session_id": data.research_session_id, "origin": origin.value})
-        return claim.id
+        return create_claim_in(s, data, origin=origin, ai_usage_log_id=ai_usage_log_id)
+
+
+def create_claim_in(s, data: ClaimInput, *, origin: ClaimOrigin = ClaimOrigin.MANUAL,
+                    ai_usage_log_id: int | None = None) -> int:
+    """``create_claim`` inside the caller's transaction. Callers check permissions."""
+    claim = Claim(research_session_id=data.research_session_id, claim_text=data.claim_text,
+                  claim_type=data.claim_type.value, origin=origin.value,
+                  ai_usage_log_id=ai_usage_log_id)
+    s.add(claim)
+    s.flush()
+    audit.record(s, "claim.created", "claim", claim.id,
+                 {"research_session_id": data.research_session_id, "origin": origin.value})
+    return claim.id
 
 
 @requires("research.write")
 def link_evidence(data: LinkInput) -> int:
     """Link a claim to evidence. Supporting links also create a citation."""
     with session_scope() as s:
-        claim = _require(s, Claim, data.claim_id, "Claim")
-        ev = _require(s, Evidence, data.evidence_id, "Evidence")
-        if not _source_in_session(s, ev.source_id, claim.research_session_id):
-            raise RuleViolation("That evidence comes from a source not registered to this claim's research.")
-        existing = s.scalars(select(ClaimEvidence).where(
-            ClaimEvidence.claim_id == claim.id, ClaimEvidence.evidence_id == ev.id)).first()
-        if existing is not None:
-            raise RuleViolation("This evidence is already linked to the claim.")
-        link = ClaimEvidence(claim_id=claim.id, evidence_id=ev.id,
-                             relationship_type=data.relationship.value, reviewer_notes=data.reviewer_notes)
-        s.add(link)
-        s.flush()
-        if data.relationship.value in SUPPORTING:
-            src = s.get(Source, ev.source_id)
-            locator, text = citation_for_evidence(src, ev)
-            s.add(Citation(claim_id=claim.id, source_id=src.id, evidence_id=ev.id, locator=locator,
-                           citation_text=text, citation_style=CITATION_STYLE))
-        claim.updated_at = datetime.now(timezone.utc)
-        audit.record(s, "claim.evidence_linked", "claim", claim.id,
-                     {"evidence_id": ev.id, "relationship": data.relationship.value,
-                      "reviewer_notes": data.reviewer_notes})
-        if data.relationship.value in CONTRADICTING and claim.verification_status == ClaimStatus.SUPPORTED.value:
-            # A supported claim can't stay "verified" once contradicting evidence is linked (CR-01).
-            # It goes back to review; an editor then decides disputed, contradicted or otherwise.
-            before = {"status": claim.verification_status, "confidence": claim.confidence_level}
-            claim.verification_status = ClaimStatus.PENDING_REVIEW.value
-            claim.confidence_level = "unassessed"
-            claim.confidence_rationale = None
-            audit.record(s, "claim.verification_reset", "claim", claim.id,
-                         {"before": before, "after": {"status": claim.verification_status},
-                          "reason": "Contradicting evidence was linked to a supported claim.",
-                          "evidence_id": ev.id})
-        return link.id
+        return link_evidence_in(s, data)
+
+
+def link_evidence_in(s, data: LinkInput) -> int:
+    """``link_evidence`` inside the caller's transaction, with the same rules. Callers check
+    permissions."""
+    claim = _require(s, Claim, data.claim_id, "Claim")
+    ev = _require(s, Evidence, data.evidence_id, "Evidence")
+    if not _source_in_session(s, ev.source_id, claim.research_session_id):
+        raise RuleViolation("That evidence comes from a source not registered to this claim's research.")
+    existing = s.scalars(select(ClaimEvidence).where(
+        ClaimEvidence.claim_id == claim.id, ClaimEvidence.evidence_id == ev.id)).first()
+    if existing is not None:
+        raise RuleViolation("This evidence is already linked to the claim.")
+    link = ClaimEvidence(claim_id=claim.id, evidence_id=ev.id,
+                         relationship_type=data.relationship.value, reviewer_notes=data.reviewer_notes)
+    s.add(link)
+    s.flush()
+    if data.relationship.value in SUPPORTING:
+        src = s.get(Source, ev.source_id)
+        locator, text = citation_for_evidence(src, ev)
+        s.add(Citation(claim_id=claim.id, source_id=src.id, evidence_id=ev.id, locator=locator,
+                       citation_text=text, citation_style=CITATION_STYLE))
+    claim.updated_at = datetime.now(timezone.utc)
+    audit.record(s, "claim.evidence_linked", "claim", claim.id,
+                 {"evidence_id": ev.id, "relationship": data.relationship.value,
+                  "reviewer_notes": data.reviewer_notes})
+    if data.relationship.value in CONTRADICTING and claim.verification_status == ClaimStatus.SUPPORTED.value:
+        # A supported claim can't stay "verified" once contradicting evidence is linked (CR-01).
+        # It goes back to review; an editor then decides disputed, contradicted or otherwise.
+        before = {"status": claim.verification_status, "confidence": claim.confidence_level}
+        claim.verification_status = ClaimStatus.PENDING_REVIEW.value
+        claim.confidence_level = "unassessed"
+        claim.confidence_rationale = None
+        audit.record(s, "claim.verification_reset", "claim", claim.id,
+                     {"before": before, "after": {"status": claim.verification_status},
+                      "reason": "Contradicting evidence was linked to a supported claim.",
+                      "evidence_id": ev.id})
+    return link.id
 
 
 def _verification_problem(claim: Claim, links: list[ClaimEvidence], evidence: dict[int, Evidence],

@@ -4,7 +4,7 @@ import pytest
 
 from config import load_settings
 from core.database import session_scope
-from core.models import Claim, Dossier
+from core.models import AuditLog, Claim, Dossier
 from integrations.llm import LLMResult, LLMUsage
 from prompts.claim_extraction import CandidateClaim, ClaimExtractionOutput
 from prompts.evidence_support import SupportAssessment
@@ -21,6 +21,7 @@ from services import dossier_service
 from services import evidence_service as ev_svc
 from services import research_service, source_service
 from services.ai_assist_service import basis_in_excerpt
+from services.evidence_service import RuleViolation
 from services.citation_audit_service import audit_session
 from services.llm_service import LLMService
 from integrations.sources.openalex import normalize_work
@@ -110,7 +111,7 @@ def test_import_creates_pending_ai_claims_linked_to_evidence(setup):
     sid, _, e, llm = setup
     result = ai.extract_claims(e, llm(ClaimExtractionOutput(claims=[
         cand("Ships reportedly left Calicut in late August.", "Ships reportedly left Calicut in late August, after the south-west monsoon")])))
-    [cid] = ai.import_candidates(sid, e, [result.candidates[0].candidate], result.usage_log_id)
+    [cid] = ai.import_suggestions(sid, result.suggestion_id, [0])
     detail = ev_svc.get_claim(cid)
     assert detail.origin == "ai_extracted" and detail.verification_status == "pending_review"
     assert detail.links[0].relationship == "supports"
@@ -118,6 +119,41 @@ def test_import_creates_pending_ai_claims_linked_to_evidence(setup):
     assert len(detail.citations) == 1
     with session_scope() as s:
         assert s.get(Claim, cid).ai_usage_log_id == result.usage_log_id
+
+
+def test_suggestions_are_stored_and_imported_only_from_storage(setup):
+    """CR-04: claims come from the stored suggestion (not the caller), once each, all or nothing."""
+    from core.models import AIClaimSuggestion
+
+    sid, _, e, llm = setup
+    good = "Ships reportedly left Calicut in late August, after the south-west monsoon"
+    result = ai.extract_claims(e, llm(ClaimExtractionOutput(claims=[
+        cand("Ships reportedly left Calicut in late August.", good),
+        cand("Ships carried pepper.", "carried pepper to Lisbon")])))  # invented basis
+    with session_scope() as s:
+        stored = s.get(AIClaimSuggestion, result.suggestion_id)
+        assert (stored.evidence_id, stored.research_session_id, stored.ai_usage_log_id) == (e, sid, result.usage_log_id)
+        assert [c["claim_text"] for c in stored.candidates] == ["Ships reportedly left Calicut in late August.",
+                                                               "Ships carried pepper."]
+    with pytest.raises(RuleViolation, match="copied exactly"):
+        ai.import_suggestions(sid, result.suggestion_id, [0, 1])
+    assert ev_svc.session_claims(sid) == [], "a refused candidate leaves nothing half-imported"
+    with pytest.raises(RuleViolation, match="no suggestion number"):
+        ai.import_suggestions(sid, result.suggestion_id, [5])
+    with pytest.raises(RuleViolation, match="different excerpt"):
+        ai.import_suggestions(sid, result.suggestion_id, [0], evidence_id=e + 999)
+
+    other = research_service.create_session(ResearchInput(title="Other", research_question="Another question?"))
+    with pytest.raises(RuleViolation, match="another research session"):
+        ai.import_suggestions(other, result.suggestion_id, [0])
+
+    [cid] = ai.import_suggestions(sid, result.suggestion_id, [0])
+    with pytest.raises(RuleViolation, match="already been imported"):
+        ai.import_suggestions(sid, result.suggestion_id, [0])
+    with session_scope() as s:
+        entry = s.query(AuditLog).filter_by(action="claim.ai_imported").one()
+        assert (entry.details["suggestion_id"], entry.details["position"]) == (result.suggestion_id, 0)
+    assert ev_svc.get_claim(cid).claim_text == "Ships reportedly left Calicut in late August."
 
 
 def test_support_check_is_advisory(setup):

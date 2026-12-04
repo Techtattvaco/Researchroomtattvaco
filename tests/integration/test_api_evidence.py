@@ -102,15 +102,29 @@ def test_ai_extraction_import_requires_verbatim_basis(oidc, session, monkeypatch
     assert [c["basis_found"] for c in out["candidates"]] == [True, False], "invented basis flagged"
     assert oidc.get(f"/api/v1/research/sessions/{sid}/claims", headers=RES).json() == [], "nothing stored yet"
 
-    body = {"usage_log_id": out["usage_log_id"], "candidates": [c for c in out["candidates"] if c.pop("basis_found")]}
-    imported = oidc.post(f"/api/v1/research/sessions/{sid}/evidence/{eid}/import-claims", headers=RES, json=body)
+    url = f"/api/v1/research/sessions/{sid}/evidence/{eid}/import-claims"
+
+    # CR-04: the old browser-supplied form is refused with a clear message, even with a real basis.
+    forged = {"usage_log_id": out["usage_log_id"],
+              "candidates": [{k: v for k, v in out["candidates"][0].items() if k not in ("basis_found", "index")}]}
+    r = oidc.post(url, headers=RES, json=forged)
+    assert r.status_code == 422 and "out of date" in r.json()["message"]
+
+    # The suggestion with an invented basis can't be imported by position either.
+    r = oidc.post(url, headers=RES, json={"suggestion_id": out["suggestion_id"], "indices": [1]})
+    assert r.status_code == 422 and "copied exactly from the excerpt" in r.json()["message"]
+    assert oidc.get(f"/api/v1/research/sessions/{sid}/claims", headers=RES).json() == [], "nothing half-imported"
+
+    imported = oidc.post(url, headers=RES, json={"suggestion_id": out["suggestion_id"], "indices": [0]})
     assert imported.status_code == 201, imported.text
     [c] = oidc.get(f"/api/v1/research/sessions/{sid}/claims", headers=RES).json()
     assert (c["origin"], c["verification_status"]) == ("ai_extracted", "pending_review")
+    assert c["claim_text"] == out["candidates"][0]["claim_text"], "text comes from the stored suggestion"
 
-    forged = {"usage_log_id": out["usage_log_id"], "candidates": [invented.model_dump()]}
-    r = oidc.post(f"/api/v1/research/sessions/{sid}/evidence/{eid}/import-claims", headers=RES, json=forged)
-    assert r.status_code == 422 and "copied exactly from the excerpt" in r.json()["message"]
+    again = oidc.post(url, headers=RES, json={"suggestion_id": out["suggestion_id"], "indices": [0]})
+    assert again.status_code == 422 and "already been imported" in again.json()["message"]
+    viewer = oidc.post(url, headers=VIEWER, json={"suggestion_id": out["suggestion_id"], "indices": [0]})
+    assert viewer.status_code == 403
 
 
 def test_sources_classification_quality_and_dependencies(oidc, session):
