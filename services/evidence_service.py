@@ -5,6 +5,8 @@ The verification rules here are the core of "evidence before confidence":
   and is refused while contradicting evidence is linked (that is ``disputed``).
 - ``disputed`` requires evidence on both sides; ``contradicted`` requires
   contradicting evidence; ``pending_review`` requires at least one link.
+- Linking contradicting evidence to a ``supported`` claim returns it to ``pending_review``
+  (confidence cleared, audited): a claim never stays verified past a new contradiction.
 - Confidence other than ``unassessed`` requires a written rationale.
 Every change is audited. Evidence is never deleted because a claim changes.
 """
@@ -189,6 +191,17 @@ def link_evidence(data: LinkInput) -> int:
         audit.record(s, "claim.evidence_linked", "claim", claim.id,
                      {"evidence_id": ev.id, "relationship": data.relationship.value,
                       "reviewer_notes": data.reviewer_notes})
+        if data.relationship.value in CONTRADICTING and claim.verification_status == ClaimStatus.SUPPORTED.value:
+            # A supported claim can't stay "verified" once contradicting evidence is linked (CR-01).
+            # It goes back to review; an editor then decides disputed, contradicted or otherwise.
+            before = {"status": claim.verification_status, "confidence": claim.confidence_level}
+            claim.verification_status = ClaimStatus.PENDING_REVIEW.value
+            claim.confidence_level = "unassessed"
+            claim.confidence_rationale = None
+            audit.record(s, "claim.verification_reset", "claim", claim.id,
+                         {"before": before, "after": {"status": claim.verification_status},
+                          "reason": "Contradicting evidence was linked to a supported claim.",
+                          "evidence_id": ev.id})
         return link.id
 
 

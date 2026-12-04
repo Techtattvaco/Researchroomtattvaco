@@ -127,6 +127,56 @@ def test_contradiction_cannot_be_hidden_behind_supported(ctx):
     assert ev_svc.get_claim(c).verification_status == "disputed"
 
 
+def test_contradicting_link_returns_supported_claim_to_review(ctx):
+    """CR-01: a claim verified as supported can't stay 'verified' once contradicting evidence
+    is linked. It goes back to review with confidence cleared, and the reset is audited."""
+    from services import dossier_service
+
+    c = ctx.claim()
+    ctx.link(c, ctx.evidence())
+    ctx.verify(c, "supported", "medium", "One primary source with an exact page.")
+    contra = ctx.evidence(source_id=ctx.src2, excerpt="Ships left in early October, not August.")
+    ctx.link(c, contra, "contradicts", "Departure month differs: August vs October")
+
+    detail = ev_svc.get_claim(c)
+    assert (detail.verification_status, detail.confidence_level) == ("pending_review", "unassessed")
+    assert ev_svc.session_claims(ctx.sid, ["supported"]) == []
+    with session_scope() as s:
+        entry = s.query(AuditLog).filter_by(action="claim.verification_reset").one()
+        assert entry.details["before"] == {"status": "supported", "confidence": "medium"}
+        assert entry.details["evidence_id"] == contra
+    markdown = dossier_service.build_markdown(ctx.sid)
+    verified = markdown.split("## Verified claims")[1].split("\n## ")[0]
+    open_section = markdown.split("## Open claims — not verified")[1].split("\n## ")[0]
+    assert "Ships left Calicut in late August." not in verified
+    assert "Ships left Calicut in late August." in open_section
+
+
+def test_other_links_leave_a_supported_claim_alone(ctx):
+    c = ctx.claim()
+    ctx.link(c, ctx.evidence())
+    ctx.verify(c, "supported", "medium", "One primary source with an exact page.")
+    ctx.link(c, ctx.evidence(locator="43", excerpt="The fleet sailed with the August winds."))
+    ctx.link(c, ctx.evidence(locator="44", excerpt="Calicut was a major port."), "contextualizes")
+    assert ev_svc.get_claim(c).verification_status == "supported"
+
+
+def test_contradicting_link_on_unverified_or_disputed_claim_keeps_its_status(ctx):
+    pending, disputed = ctx.claim(), ctx.claim("Ships left Calicut in late August, per the log.")
+    for c in (pending, disputed):
+        ctx.link(c, ctx.evidence())
+    ctx.verify(pending, "pending_review")
+    ctx.link(disputed, ctx.evidence(source_id=ctx.src2, excerpt="Ships left in October."),
+             "contradicts", "Month differs")
+    ctx.verify(disputed, "disputed", "low", "Two sources disagree on the month.")
+    ctx.link(pending, ctx.evidence(source_id=ctx.src2, locator="9", excerpt="Ships left in September."),
+             "contradicts", "Month differs")
+    ctx.link(disputed, ctx.evidence(source_id=ctx.src2, locator="10", excerpt="Ships left in November."),
+             "contradicts", "Month differs again")
+    assert ev_svc.get_claim(pending).verification_status == "pending_review"
+    assert ev_svc.get_claim(disputed).verification_status == "disputed"
+
+
 def test_disputed_needs_both_sides_and_contradicted_needs_contradiction(ctx):
     c = ctx.claim()
     ctx.link(c, ctx.evidence())
