@@ -67,10 +67,38 @@ def test_basis_in_excerpt(basis, found):
     assert basis_in_excerpt(basis, EXCERPT) is found
 
 
+@pytest.mark.parametrize("basis,ok", [
+    ("Ships reportedly left Calicut in late August, after the south-west monsoon", True),   # 11 words
+    ("Ships reportedly left Calicut in late August, after the", True),                     # 8 words
+    ("reportedly left Calicut in late August", False),                                     # CR-03: too short
+    ("August", False),                                                                     # one word
+    ("left Calicut in early September after the monsoon eased", False),                    # not verbatim
+])
+def test_basis_must_be_verbatim_and_long_enough(basis, ok):
+    from services.ai_assist_service import basis_problem
+
+    assert (basis_problem(basis, EXCERPT) is None) is ok
+
+
+def test_a_whole_short_sentence_or_excerpt_is_enough():
+    from services.ai_assist_service import basis_problem
+
+    excerpt = "The port closed in 1662. Ships moved north to Cochin after the Dutch arrived there."
+    assert basis_problem("The port closed in 1662.", excerpt) is None          # whole sentence, 5 words
+    assert basis_problem("The port closed", excerpt) is not None               # part of it
+    assert basis_problem("Pepper was traded.", "Pepper was traded.") is None   # whole excerpt
+
+
+def test_extract_does_not_offer_a_claim_with_a_short_basis(setup):
+    sid, _, e, llm = setup
+    result = ai.extract_claims(e, llm(ClaimExtractionOutput(claims=[cand("Ships left in August.", "late August")])))
+    assert [c.basis_found for c in result.candidates] == [False]
+
+
 def test_extract_flags_unfounded_basis(setup):
     sid, _, e, llm = setup
     out = ClaimExtractionOutput(claims=[
-        cand("Ships reportedly left Calicut in late August.", "reportedly left Calicut in late August"),
+        cand("Ships reportedly left Calicut in late August.", "Ships reportedly left Calicut in late August, after the south-west monsoon"),
         cand("Ships carried pepper.", "carried pepper to Lisbon"),  # not in excerpt → fabricated basis
     ])
     result = ai.extract_claims(e, llm(out))
@@ -81,7 +109,7 @@ def test_extract_flags_unfounded_basis(setup):
 def test_import_creates_pending_ai_claims_linked_to_evidence(setup):
     sid, _, e, llm = setup
     result = ai.extract_claims(e, llm(ClaimExtractionOutput(claims=[
-        cand("Ships reportedly left Calicut in late August.", "reportedly left Calicut in late August")])))
+        cand("Ships reportedly left Calicut in late August.", "Ships reportedly left Calicut in late August, after the south-west monsoon")])))
     [cid] = ai.import_candidates(sid, e, [result.candidates[0].candidate], result.usage_log_id)
     detail = ev_svc.get_claim(cid)
     assert detail.origin == "ai_extracted" and detail.verification_status == "pending_review"

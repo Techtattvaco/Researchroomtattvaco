@@ -179,9 +179,10 @@ def extract_claims(evidence_id: int, actor: Actor = person) -> dict:
 def import_claims(session_id: int, evidence_id: int, body: ImportClaims, actor: Actor = person) -> dict:
     with acting_as(actor):
         ev = evidence_service.get_evidence(evidence_id)
-        for c in body.candidates:  # the quoted basis must still be in the excerpt
-            if not ai_assist_service.basis_in_excerpt(c.excerpt_basis, ev.excerpt):
-                raise RuleViolation(f"“{c.claim_text[:80]}” cites words that are not in the excerpt; it can't be imported.")
+        for c in body.candidates:  # the quoted basis must still be in the excerpt, and long enough
+            problem = ai_assist_service.basis_problem(c.excerpt_basis, ev.excerpt)
+            if problem:
+                raise RuleViolation(f"“{c.claim_text[:80]}” can't be imported: {problem}.")
         return {"claim_ids": ai_assist_service.import_candidates(session_id, evidence_id, body.candidates,
                                                                  body.usage_log_id)}
 

@@ -1,11 +1,11 @@
 {
   "analyst_agent": {
-    "version": 1,
-    "sha256": "a5e2734280d59fd20fc63a3c9af10c08055bfd62482083b4a8b7792d8ce9cf67"
+    "version": 2,
+    "sha256": "7f63ffd78996fb58b4e1866e86ab1254880337f914052ace1e3a51ca451fa20b"
   },
   "claim_extraction": {
-    "version": 3,
-    "sha256": "d3f048017207d6c7f7c4be7196315a0c0c2644b02abe47ee49e6a9175b0fe971"
+    "version": 4,
+    "sha256": "d981bb0c71000fce75be3d4f5eeaeaccb23851a12c1a08f5662433480dfe7790"
   },
   "copilot_answer": {
     "version": 2,

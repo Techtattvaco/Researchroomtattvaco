@@ -112,7 +112,7 @@ export function SuggestClaims({ sessionId, evidenceId }: { sessionId: number; ev
             onChange={(e) => setChosen((x) => (e.target.checked ? [...x, i] : x.filter((y) => y !== i)))} />
           <span>
             {c.claim_text} <span className="text-zinc-500">({humanize(c.relationship)}; basis “{c.excerpt_basis}”)</span>
-            {!c.basis_found && <span className="block text-amber-700 dark:text-amber-300">Its quoted basis is not in the excerpt, so it can&apos;t be imported.</span>}
+            {!c.basis_found && <span className="block text-amber-700 dark:text-amber-300">Its quoted basis isn&apos;t copied exactly from the excerpt, or is too short to show what the claim rests on, so it can&apos;t be imported.</span>}
           </span>
         </label>
       ))}

@@ -1,8 +1,11 @@
 """AI assistance for evidence work. Everything here is advisory and labelled.
 
 - ``extract_claims`` proposes candidates from one excerpt. Each candidate's quoted
-  basis is checked against the excerpt; a basis that is not found verbatim is
-  flagged (possible fabrication) and such candidates are not selected by default.
+  basis is checked against the excerpt (``basis_problem``): a basis that is not found
+  verbatim (possible fabrication), or that is too short to show what the claim rests on, is
+  flagged and such candidates can't be imported.
+- A basis must be at least ``MIN_BASIS_WORDS`` words, unless it is a whole sentence of the
+  excerpt or the whole excerpt (CR-03). The same rule applies to the Analyst's proposals.
 - ``import_candidates`` creates the chosen claims as AI-extracted, *pending
   review*, linked to the excerpt. A person must still verify them.
 - ``check_support`` stores a second opinion on a claim–evidence link. It never
@@ -51,6 +54,10 @@ def _normalise(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+MIN_BASIS_WORDS = 8
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
 def basis_in_excerpt(basis: str, excerpt: str) -> bool:
     """True when the quoted basis occurs in the excerpt (ignoring case, spacing, quote style).
 
@@ -58,6 +65,28 @@ def basis_in_excerpt(basis: str, excerpt: str) -> bool:
     """
     b = _normalise(basis).strip(' ."\'…').rstrip(".")
     return bool(b) and b in _normalise(excerpt)
+
+
+def _trimmed(text: str) -> str:
+    return _normalise(text).strip(' ."\'…!?;:,')
+
+
+def basis_problem(basis: str, excerpt: str) -> str | None:
+    """Why a quoted basis can't support an AI claim, or None when it can.
+
+    It must be copied from the excerpt, and long enough to show what the claim rests on: at
+    least ``MIN_BASIS_WORDS`` words, or a whole sentence of the excerpt, or the whole excerpt
+    (a short excerpt or sentence can't give more)."""
+    if not basis_in_excerpt(basis, excerpt):
+        return "its quoted basis is not words copied exactly from the excerpt"
+    b = _trimmed(basis)
+    if len(b.split()) >= MIN_BASIS_WORDS:
+        return None
+    whole = {_trimmed(excerpt), *(_trimmed(x) for x in _SENTENCE_END.split(_normalise(excerpt)))}
+    if b in whole:
+        return None
+    return (f"its quoted basis is too short (at least {MIN_BASIS_WORDS} words, or a whole sentence "
+            "of the excerpt, are needed to show what the claim rests on)")
 
 
 @requires("research.write")
@@ -73,7 +102,7 @@ def extract_claims(evidence_id: int, llm: LLMService | None = None) -> Extractio
     )
     return ExtractionResult(
         evidence_id,
-        tuple(CandidateView(c, basis_in_excerpt(c.excerpt_basis, ev.excerpt)) for c in run.output.claims),
+        tuple(CandidateView(c, basis_problem(c.excerpt_basis, ev.excerpt) is None) for c in run.output.claims),
         run.usage_log_id,
         run.model,
     )

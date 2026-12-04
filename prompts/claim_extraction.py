@@ -4,6 +4,7 @@ v2 (2026-11-29): live evaluation showed v1 paraphrasing excerpt_basis and
 extracting claims from front matter; rules 4 and 5 tightened.
 v3 (2026-11-29): evaluation showed attribution being dropped ('he complained
 that X' -> 'X'); rule 2 now requires keeping attribution.
+v4 (2026-12-04): a basis must be at least 8 words or a whole sentence (CR-03); rule 4 says so.
 
 The model may only report claims *stated in the excerpt*, must quote the exact
 words each claim rests on, and must keep the excerpt's hedging. The service
@@ -39,7 +40,7 @@ class ClaimExtractionOutput(BaseModel):
 
 CLAIM_EXTRACTION = PromptTemplate(
     name="claim_extraction",
-    version=3,
+    version=4,
     description="Proposes candidate claims stated in a single evidence excerpt.",
     instructions=(
         "You extract claims from a short excerpt of a source for a research team.\n"
@@ -53,7 +54,8 @@ CLAIM_EXTRACTION = PromptTemplate(
         "or recollection into a bare fact, and never make a claim stronger than the excerpt.\n"
         "3. One atomic proposition per claim. Separate facts from the author's opinions or interpretations.\n"
         "4. excerpt_basis must be ONE contiguous span copied verbatim from the excerpt, character for "
-        "character. Never rearrange words or drop words from the middle; the span may be longer than the "
+        "character, at least 8 words long or a whole sentence of the excerpt. Never rearrange words or drop "
+        "words from the middle; the span may be longer than the "
         "claim (for a list, quote the whole phrase, e.g. 'traded rice, salt and coconut oil').\n"
         "5. Ignore text about the document itself (chapter headings, acknowledgements, notes on "
         "transliteration, page furniture). Only extract claims about the research subject or the world. "

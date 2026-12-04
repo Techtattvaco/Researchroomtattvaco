@@ -100,7 +100,7 @@ class ScriptedModel:
         if schema.__name__ == "ClaimExtractionOutput":  # "Suggest claims": one real, one with an invented basis
             data = {"claims": [
                 {"claim_text": "Ships probably left in late August.", "claim_type": "factual", "is_opinion": False,
-                 "relationship": "supports", "excerpt_basis": "probably left in late August", "uncertainty_note": "probably"},
+                 "relationship": "supports", "excerpt_basis": "Ships probably left in late August", "uncertainty_note": "probably"},
                 {"claim_text": "Ships left on 28 August.", "claim_type": "factual", "is_opinion": False,
                  "relationship": "supports", "excerpt_basis": "left on 28 August", "uncertainty_note": ""}]}
             return LLMResult(schema.model_validate(data), "fake-model", "e2e", LLMUsage(300, 100, 400), 5)
@@ -207,7 +207,7 @@ class ScriptedModel:
             return [ToolCall("a2", "propose_claim", json.dumps({
                 "claim_text": "Ships probably left the port in late August.", "claim_type": "factual",
                 "reason": "Dates the departure.",
-                "evidence": [{"evidence_id": evidence_id, "relationship": "supports", "basis": "late August"}]}))]
+                "evidence": [{"evidence_id": evidence_id, "relationship": "supports", "basis": "Ships probably left the port in late August"}]}))]
         return [ToolCall("a3", "finish", json.dumps({"summary": "Proposed one claim.", "open_questions": []}))]
 
     @staticmethod

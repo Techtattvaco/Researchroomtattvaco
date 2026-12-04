@@ -37,7 +37,7 @@ class EvidenceLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence_id: int = Field(description="An evidence `id` from list_evidence.")
     relationship: Literal["supports", "partially_supports", "contextualizes", "contradicts"]
-    basis: str = Field(description="Words copied exactly from that evidence's excerpt.")
+    basis: str = Field(description="Words copied exactly from that evidence's excerpt: at least 8 words, or a whole sentence.")
 
 
 class ClaimArgs(BaseModel):

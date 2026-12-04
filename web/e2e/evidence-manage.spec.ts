@@ -37,7 +37,7 @@ test("claims: add, link, researcher sends for review, AI suggestions checked, ed
 
   // AI suggestions: the one whose quoted basis isn't in the excerpt can't be imported.
   await page.getByRole("button", { name: "Suggest claims (AI)" }).click();
-  await expect(page.getByText("Its quoted basis is not in the excerpt")).toBeVisible();
+  await expect(page.getByText("Its quoted basis isn't copied exactly from the excerpt")).toBeVisible();
   await page.getByRole("button", { name: "Import 1" }).click();
   await expect(page.getByText("Imported as pending review.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Claims (3)" })).toBeVisible();

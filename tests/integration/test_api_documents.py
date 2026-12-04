@@ -86,7 +86,7 @@ def test_reader_then_analyst_over_http_with_review_inbox(oidc, fake_ai, fast_eve
              [call("propose_claim", {"claim_text": "Ships probably left the port in late August.",
                                      "claim_type": "factual", "reason": "Dates departure.",
                                      "evidence": [{"evidence_id": ev["id"], "relationship": "supports",
-                                                   "basis": "probably left the port in late August"}]}, "pc")],
+                                                   "basis": QUOTE}]}, "pc")],
              [call("finish", {"summary": "One claim.", "open_questions": []})]])
     run = oidc.post(f"/api/v1/research/sessions/{sid}/agents/analyst", headers=h)
     assert run.status_code == 200, run.text

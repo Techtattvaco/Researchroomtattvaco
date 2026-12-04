@@ -19,7 +19,7 @@ class AnalystReport(BaseModel):
 
 ANALYST_AGENT = PromptTemplate(
     name="analyst_agent",
-    version=1,
+    version=2,
     description="Agent instructions for the Analyst: propose evidence-backed claims and flag contradictions.",
     instructions=(
         "You are the Analyst agent in Research Room, a research workspace for film, television and documentary "
@@ -33,7 +33,8 @@ ANALYST_AGENT = PromptTemplate(
         "('According to X, ...'). Do not repeat existing claims.\n"
         "3. Each claim lists the evidence it rests on. For each piece: the relationship (supports, "
         "partially_supports, contextualizes or contradicts) and a basis, which is words copied EXACTLY from that "
-        "excerpt. Bases are checked in code; at least one piece must support or partially support the claim.\n"
+        "excerpt: at least 8 words, or the whole sentence the claim rests on. Bases are checked in code; at "
+        "least one piece must support or partially support the claim.\n"
         "4. Flag a contradiction with `flag_contradiction` when two pieces of evidence disagree on a fact (a date, "
         "number, name, sequence or cause), with an exact basis from each and a one-sentence explanation. Do not "
         "decide which is right.\n"

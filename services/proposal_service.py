@@ -147,14 +147,18 @@ def _session_evidence_map(research_session_id: int) -> dict:
     return {e.id: e for e in evidence_service.session_evidence(research_session_id)}
 
 
-def _check_basis(evidence_map: dict, evidence_id: int, basis: str) -> None:
-    from services.ai_assist_service import basis_in_excerpt
+def _check_basis(evidence_map: dict, evidence_id: int, basis: str, *, claim: bool = True) -> None:
+    """A claim's basis must be verbatim and long enough to show what the claim rests on (CR-03).
+    A contradiction's bases only need to be verbatim: they point at the conflicting details."""
+    from services.ai_assist_service import basis_in_excerpt, basis_problem
 
     ev = evidence_map.get(evidence_id)
     if ev is None:
         raise RuleViolation(f"Evidence {evidence_id} is not recorded in this research session.")
-    if not basis_in_excerpt(basis, ev.excerpt):
-        raise RuleViolation(f"The basis for evidence {evidence_id} must be words copied exactly from its excerpt.")
+    problem = (basis_problem(basis, ev.excerpt) if claim else
+               None if basis_in_excerpt(basis, ev.excerpt) else "it is not words copied exactly from the excerpt")
+    if problem:
+        raise RuleViolation(f"The basis for evidence {evidence_id} can't be used: {problem}.")
 
 
 @requires("research.write")
@@ -163,7 +167,8 @@ def propose_claim(run_id: int, research_session_id: int, claim_text: str, claim_
     """Called by the Analyst: a claim and the recorded evidence it rests on.
 
     Each link: {evidence_id, relationship, basis}. Every basis must be verbatim from that
-    evidence's excerpt, and at least one link must support (fully or partly) the claim.
+    evidence's excerpt and long enough to show what the claim rests on (``basis_problem``),
+    and at least one link must support (fully or partly) the claim.
     """
     claim_text, rationale = " ".join((claim_text or "").split()), (rationale or "").strip()
     try:
@@ -219,8 +224,8 @@ def propose_contradiction(run_id: int, research_session_id: int, evidence_a: int
     if evidence_a == evidence_b:
         raise RuleViolation("A contradiction needs two different pieces of evidence.")
     evidence = _session_evidence_map(research_session_id)
-    _check_basis(evidence, evidence_a, basis_a)
-    _check_basis(evidence, evidence_b, basis_b)
+    _check_basis(evidence, evidence_a, basis_a, claim=False)
+    _check_basis(evidence, evidence_b, basis_b, claim=False)
     pair = sorted([evidence_a, evidence_b])
     with session_scope() as s:
         if s.get(AgentRun, run_id) is None:

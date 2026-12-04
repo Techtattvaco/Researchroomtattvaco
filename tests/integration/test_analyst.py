@@ -66,7 +66,7 @@ def test_analyst_proposes_claim_and_contradiction_and_approval_never_verifies(ai
     result, client = run(ai, sid, [
         [call("list_evidence", {}, "le"), call("list_claims", {}, "lc")],
         [claim("Ships probably left the port in late August.",
-               [{"evidence_id": e1, "relationship": "supports", "basis": "probably left the port in late August"}]),
+               [{"evidence_id": e1, "relationship": "supports", "basis": "Ships probably left the port in late August, once the monsoon had eased"}]),
          call("flag_contradiction", {"evidence_a": e1, "basis_a": "late August", "evidence_b": e2,
                                      "basis_b": "mid-September", "explanation": "They give different months."}, "fc")],
         [FINISH],
@@ -97,7 +97,7 @@ def test_bases_must_be_verbatim_and_claims_need_support(ai, evidence):
         [claim("Ships certainly left in early August.",
                [{"evidence_id": e1, "relationship": "supports", "basis": "certainly left in early August"}])],
         [claim("Ships left in September.",
-               [{"evidence_id": e2, "relationship": "contextualizes", "basis": "mid-September"}])],
+               [{"evidence_id": e2, "relationship": "contextualizes", "basis": SEPTEMBER}])],
         [FINISH],
     ])
     assert result.status == "completed"
@@ -105,6 +105,19 @@ def test_bases_must_be_verbatim_and_claims_need_support(ai, evidence):
     assert any("copied exactly" in t for t in texts)
     assert any("must support the claim" in t for t in texts)
     assert proposal_service.list_proposals(research_session_id=sid) == []
+
+
+def test_analyst_claim_basis_must_be_long_enough_but_contradiction_bases_may_be_short(ai, evidence):
+    """CR-03: a one- or two-word basis can't carry an AI claim. Contradictions point at the
+    conflicting details, so their (verbatim) bases may be short."""
+    sid, e1, e2 = evidence
+    run_id = create_run(ANALYST, goal="g", research_session_id=sid)
+    with pytest.raises(RuleViolation, match="too short"):
+        proposal_service.propose_claim(run_id, sid, "Ships probably left in late August.", "factual",
+                                       [{"evidence_id": e1, "relationship": "supports", "basis": "late August"}], "x")
+    assert proposal_service.propose_claim(run_id, sid, "Ships probably left in late August.", "factual",
+                                          [{"evidence_id": e1, "relationship": "supports", "basis": AUGUST}], "x")
+    assert proposal_service.propose_contradiction(run_id, sid, e1, "late August", e2, "mid-September", "Months differ.")
 
 
 def test_analyst_must_list_before_citing_and_cannot_cite_other_sessions(ai, evidence):
@@ -149,7 +162,7 @@ def test_analyst_needs_evidence_and_runs_in_the_background(ai, evidence):
     sid, e1, _ = evidence
     service, _ = llm(ai, [[call("list_evidence", {}, "le")],
                           [claim("Ships probably left in late August.",
-                                 [{"evidence_id": e1, "relationship": "supports", "basis": "late August"}])],
+                                 [{"evidence_id": e1, "relationship": "supports", "basis": AUGUST}])],
                           [FINISH]])
     run_id = start_analyst(sid, llm=service)
     for t in [t for t in threading.enumerate() if t.name == f"agent-run-{run_id}"]:

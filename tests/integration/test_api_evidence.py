@@ -81,7 +81,7 @@ def test_ai_extraction_import_requires_verbatim_basis(oidc, session, monkeypatch
     sid, src = session
     eid = add_evidence(oidc, sid, src)
     good = CandidateClaim(claim_text="Ships probably left in late August.", claim_type="factual", is_opinion=False,
-                          relationship="supports", excerpt_basis="probably left the port in late August",
+                          relationship="supports", excerpt_basis="Ships probably left the port in late August, once the monsoon had eased",
                           uncertainty_note="probably")
     invented = CandidateClaim(claim_text="Ships left on 28 August.", claim_type="factual", is_opinion=False,
                               relationship="supports", excerpt_basis="left on 28 August", uncertainty_note="")
@@ -110,7 +110,7 @@ def test_ai_extraction_import_requires_verbatim_basis(oidc, session, monkeypatch
 
     forged = {"usage_log_id": out["usage_log_id"], "candidates": [invented.model_dump()]}
     r = oidc.post(f"/api/v1/research/sessions/{sid}/evidence/{eid}/import-claims", headers=RES, json=forged)
-    assert r.status_code == 422 and "not in the excerpt" in r.json()["message"]
+    assert r.status_code == 422 and "copied exactly from the excerpt" in r.json()["message"]
 
 
 def test_sources_classification_quality_and_dependencies(oidc, session):
