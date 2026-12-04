@@ -75,6 +75,40 @@ def settings(monkeypatch, migrated_db):
     llm_service.reset_fallback_state()
 
 
+EXPECTED_AT_ONE_DOLLAR = (USAGE.input_tokens + USAGE.output_tokens) / 1e6  # $1 per million both ways
+
+
+def test_backup_uses_its_own_prices_when_set(settings):
+    from dataclasses import replace
+
+    priced = replace(settings, ai_fallback_input_cost_per_million=3.0, ai_fallback_output_cost_per_million=5.0)
+    run = service(priced, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
+    assert run.cost_usd == pytest.approx(USAGE.input_tokens / 1e6 * 3 + USAGE.output_tokens / 1e6 * 5)
+
+
+def test_cost_cap_trips_on_backup_only_usage(settings):
+    """SR-07: a day served only by the backup provider still counts toward the cost cap."""
+    from dataclasses import replace
+
+    from core.exceptions import AIBudgetExceededError
+
+    capped = replace(settings, ai_daily_cost_limit_usd=EXPECTED_AT_ONE_DOLLAR * 1.5)
+    svc = service(capped, Fake("google", AIRateLimitError("429")), Fake("groq"))
+    svc.run(HEALTH_CHECK, operation="t")
+    llm_service.reset_fallback_state()
+    with pytest.raises(AIBudgetExceededError):
+        for _ in range(3):
+            service(capped, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
+
+
+def test_no_prices_at_all_means_cost_unknown(settings):
+    from dataclasses import replace
+
+    unpriced = replace(settings, ai_input_cost_per_million=None, ai_output_cost_per_million=None)
+    run = service(unpriced, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
+    assert run.cost_usd is None
+
+
 def service(settings, main, backup):
     return LLMService(client=main, settings=settings, fallback=backup)
 
@@ -93,9 +127,10 @@ def test_rate_limit_or_outage_falls_back_and_logs_both_attempts(settings, error)
     assert main.calls[0]["model"] == "gemini-main" and backup.calls[0]["model"] == "groq-backup"
     assert rows() == [
         ("google", "gemini-main", "failed", type(error).__name__, None),
-        ("groq", "groq-served", "succeeded", None, None),  # prices are the main provider's
+        # SR-07: no backup prices are set, so the backup is charged at the highest configured price
+        ("groq", "groq-served", "succeeded", None, pytest.approx(EXPECTED_AT_ONE_DOLLAR)),
     ]
-    assert run.cost_usd is None
+    assert run.cost_usd == pytest.approx(EXPECTED_AT_ONE_DOLLAR)
 
 
 def test_main_provider_success_never_touches_backup(settings):

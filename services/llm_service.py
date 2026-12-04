@@ -109,6 +109,23 @@ def estimate_cost(usage: LLMUsage, settings: Settings) -> float | None:
     )
 
 
+def route_prices(settings: Settings, primary: bool) -> tuple[float, float] | None:
+    """(input, output) USD per million tokens for the main or backup provider (SR-07).
+
+    A provider's own prices when both are set; otherwise the highest configured prices, so a
+    call is never counted as free while the daily cost cap is in force. None when no prices are
+    configured at all (cost unknown; the token cap still applies)."""
+    main = (settings.ai_input_cost_per_million, settings.ai_output_cost_per_million)
+    backup = (settings.ai_fallback_input_cost_per_million, settings.ai_fallback_output_cost_per_million)
+    own = main if primary else backup
+    if None not in own:
+        return own  # type: ignore[return-value]
+    known = [p for p in (main, backup) if None not in p]
+    if not known:
+        return None
+    return max(p[0] for p in known), max(p[1] for p in known)
+
+
 def build_client(provider: AIProvider, api_key: str | None, settings: Settings) -> LLMClient:
     """The SDK client for ``provider``: Chat Completions or the Responses API."""
     if provider.api == "chat":
@@ -254,8 +271,11 @@ class LLMService:
                     nxt.client.provider, exc.__class__.__name__)
 
     def _cost(self, usage: LLMUsage, route: _Route) -> float | None:
-        """Configured prices are the main provider's; a backup call's cost is unknown."""
-        return estimate_cost(usage, self._settings) if route.primary else None
+        """The call's cost at its provider's prices (see ``route_prices``)."""
+        prices = route_prices(self._settings, route.primary)
+        if prices is None or usage.input_tokens is None or usage.output_tokens is None:
+            return None
+        return round(usage.input_tokens / 1_000_000 * prices[0] + usage.output_tokens / 1_000_000 * prices[1], 8)
 
     def _require_model(self) -> None:
         if not self._settings.ai_model:

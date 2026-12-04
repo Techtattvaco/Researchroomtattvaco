@@ -14,6 +14,13 @@ from config import PROJECT_ROOT, reset_settings_cache
 from core.database import reset_engine_cache
 
 CONFIG_ENV_VARS = (
+    "AI_FALLBACK_INPUT_COST_PER_MILLION",
+    "AI_FALLBACK_OUTPUT_COST_PER_MILLION",
+    "AI_USER_DAILY_SHARE",
+    "AI_SHARED_RESERVE",
+    "RATE_LIMITS_ENABLED",
+    "AI_REQUESTS_PER_10_MINUTES",
+    "UPLOADS_PER_HOUR",
     "APP_ENV",
     "DATABASE_URL",
     "STORAGE_DIR",

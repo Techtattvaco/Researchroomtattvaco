@@ -75,10 +75,22 @@ class Settings:
     # When unset, token usage is still logged but cost is recorded as unknown.
     ai_input_cost_per_million: float | None = None
     ai_output_cost_per_million: float | None = None
-    # Optional daily caps (UTC day). Checked before each AI call: a soft cap, since one
-    # in-flight call can take the total slightly past the limit.
+    # The backup provider's prices (SR-07). When unset, a backup call is charged at the highest
+    # configured price, never as free.
+    ai_fallback_input_cost_per_million: float | None = None
+    ai_fallback_output_cost_per_million: float | None = None
+    # Optional daily caps (UTC day). Each AI call first reserves its largest possible usage, so
+    # parallel calls can't take the total past a cap (P0 T11).
     ai_daily_token_limit: int | None = None
     ai_daily_cost_limit_usd: float | None = None
+    # Per-person share of the daily caps, and the part kept free before anyone may borrow
+    # beyond their share (PRODUCT_AUDIT.md §C8.2, D-28). A share of 1.0 turns shares off.
+    ai_user_daily_share: float = 0.40
+    ai_shared_reserve: float = 0.25
+    # Per-person request limits (D-28). RATE_LIMITS_ENABLED=false switches them off.
+    rate_limits_enabled: bool = True
+    ai_requests_per_10_minutes: int = 30
+    uploads_per_hour: int = 20
     # Optional; OpenAlex works without a key on a small shared daily budget.
     openalex_api_key: str | None = None
     max_upload_mb: int = 25
@@ -266,8 +278,15 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ai_max_retries=_number("AI_MAX_RETRIES", int, 2, minimum=0),
         ai_input_cost_per_million=_number("AI_INPUT_COST_PER_MILLION", float, None, minimum=0),
         ai_output_cost_per_million=_number("AI_OUTPUT_COST_PER_MILLION", float, None, minimum=0),
+        ai_fallback_input_cost_per_million=_number("AI_FALLBACK_INPUT_COST_PER_MILLION", float, None, minimum=0),
+        ai_fallback_output_cost_per_million=_number("AI_FALLBACK_OUTPUT_COST_PER_MILLION", float, None, minimum=0),
         ai_daily_token_limit=_number("AI_DAILY_TOKEN_LIMIT", int, None, minimum=1),
         ai_daily_cost_limit_usd=_number("AI_DAILY_COST_LIMIT_USD", float, None, minimum=0),
+        ai_user_daily_share=_fraction("AI_USER_DAILY_SHARE", 0.40, minimum=0.05, maximum=1.0),
+        ai_shared_reserve=_fraction("AI_SHARED_RESERVE", 0.25, minimum=0.0, maximum=0.9),
+        rate_limits_enabled=(_env("RATE_LIMITS_ENABLED") or "true").lower() not in ("false", "0", "no", "off"),
+        ai_requests_per_10_minutes=_number("AI_REQUESTS_PER_10_MINUTES", int, 30, minimum=1),
+        uploads_per_hour=_number("UPLOADS_PER_HOUR", int, 20, minimum=1),
         openalex_api_key=_env("OPENALEX_API_KEY"),
         max_upload_mb=_number("MAX_UPLOAD_MB", int, 25, minimum=1),
         log_format="json" if (_env("LOG_FORMAT") or "").lower() == "json" else "text",
@@ -311,6 +330,13 @@ def _number(name: str, kind: type, default, *, minimum: float):
         raise ConfigurationError(f"{name} must be a {kind.__name__}, got {raw!r}") from None
     if value < minimum:
         raise ConfigurationError(f"{name} must be at least {minimum}, got {value}")
+    return value
+
+
+def _fraction(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    value = _number(name, float, default, minimum=minimum)
+    if value > maximum:
+        raise ConfigurationError(f"{name} must be at most {maximum}, got {value}")
     return value
 
 
