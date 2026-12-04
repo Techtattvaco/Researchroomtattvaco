@@ -29,6 +29,7 @@ from agents.scout import run_scout, start_research
 from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from api.limits import MULTIPART_ALLOWANCE, BodySizeLimit
+from services.budget_service import BudgetRefused
 from api.discovery import router as discovery_router
 from api.insights import router as insights_router
 from api.documents import router as documents_router
@@ -135,6 +136,7 @@ ERROR_STATUS: list[tuple[type[Exception], int]] = [
     (PermissionDeniedError, 403),
     (NotFoundError, 404),
     (RuleViolation, 422),
+    (BudgetRefused, 422),
     (AIBudgetExceededError, 429),
     (AIRateLimitError, 429),
     (AIConfigurationError, 503),

@@ -92,13 +92,15 @@ def test_cost_cap_trips_on_backup_only_usage(settings):
 
     from core.exceptions import AIBudgetExceededError
 
-    capped = replace(settings, ai_daily_cost_limit_usd=EXPECTED_AT_ONE_DOLLAR * 1.5)
-    svc = service(capped, Fake("google", AIRateLimitError("429")), Fake("groq"))
-    svc.run(HEALTH_CHECK, operation="t")
+    reserve_usd = LLMService.estimate_run(HEALTH_CHECK) / 1e6  # each attempt reserves its worst case at $1/M
+    # Room for two backup-served calls plus one reservation; before SR-07 they counted as $0.
+    capped = replace(settings, ai_daily_cost_limit_usd=2 * EXPECTED_AT_ONE_DOLLAR + reserve_usd - 1e-9)
+    for _ in range(2):
+        llm_service.reset_fallback_state()
+        service(capped, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
     llm_service.reset_fallback_state()
     with pytest.raises(AIBudgetExceededError):
-        for _ in range(3):
-            service(capped, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
+        service(capped, Fake("google", AIRateLimitError("429")), Fake("groq")).run(HEALTH_CHECK, operation="t")
 
 
 def test_no_prices_at_all_means_cost_unknown(settings):
@@ -206,7 +208,7 @@ def test_stream_failing_mid_answer_is_not_repeated_elsewhere(settings):
 
 
 def test_budget_limit_is_not_bypassed_by_fallback(settings):
-    settings = replace(settings, ai_daily_token_limit=1)
+    settings = replace(settings, ai_daily_token_limit=USAGE.total_tokens + LLMService.estimate_run(HEALTH_CHECK) - 1)
     main, backup = Fake("google"), Fake("groq")
     svc = service(settings, main, backup)
     svc.run(HEALTH_CHECK, operation="first")

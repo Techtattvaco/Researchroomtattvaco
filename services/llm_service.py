@@ -10,6 +10,7 @@ as AI-generated and must never treat it as evidence or as a verified fact.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Iterator
@@ -33,10 +34,11 @@ from core.exceptions import (
 )
 from core.logging_config import get_logger
 from core.models import AIUsageLog
-from core.access import requires
+from core.access import current_actor, requires
 from integrations.llm import LLMClient, LLMUsage, StreamEnd, ToolSpec, ToolTurn, user_item
 from prompts import HEALTH_CHECK, PromptTemplate
 from repositories import ai_usage_repository as repo
+from services import budget_service
 
 T = TypeVar("T", bound=BaseModel)
 log = get_logger("llm_service")
@@ -107,6 +109,12 @@ def estimate_cost(usage: LLMUsage, settings: Settings) -> float | None:
         + usage.output_tokens / 1_000_000 * settings.ai_output_cost_per_million,
         8,
     )
+
+
+def _schema_chars(template: PromptTemplate) -> int:
+    """Characters of the output schema sent with a structured call (part of its input)."""
+    schema = getattr(template, "output_schema", None)
+    return len(json.dumps(schema.model_json_schema())) if schema is not None else 0
 
 
 def route_prices(settings: Settings, primary: bool) -> tuple[float, float] | None:
@@ -225,29 +233,37 @@ class LLMService:
         return [backup, main] if _cooling(main.client.provider) else [main, backup]
 
     def _call(self, kind: str, template: PromptTemplate, operation: str, research_session_id: int | None,
-              invoke):
+              invoke, estimate: int):
         """Run ``invoke(client, model)`` on each route until one succeeds; log every attempt.
 
-        Returns ``(result, cost, usage_log)``. ``result`` has ``usage``, ``model``,
-        ``response_id`` and ``latency_ms``.
+        Each attempt first reserves ``estimate`` tokens against the daily budget (a fallback
+        attempt reserves again), and the reservation is released in the transaction that
+        records the attempt. Returns ``(result, cost, usage_log)``. ``result`` has ``usage``,
+        ``model``, ``response_id`` and ``latency_ms``.
         """
         routes = self._routes()
         for i, route in enumerate(routes):
             base = self._base(route, template, operation, research_session_id)
+            reservation = self._reserve(template, operation, research_session_id, estimate, route)
             try:
                 result = invoke(route.client, route.model)
             except AIError as exc:
-                self._failed(kind, base, exc)
+                self._failed(kind, base, exc, reservation)
                 if i + 1 < len(routes) and isinstance(exc, FALLBACK_ERRORS):
                     self._switch(route, routes[i + 1], operation, exc)
                     continue
                 raise
+            except BaseException:
+                budget_service.release_now(reservation)
+                raise
             cost = self._cost(result.usage, route)
+            self._warn_if_over(result.usage, estimate, operation)
             entry = self._record(AIUsageLog(
                 **{**base, "model": result.model}, status=AIRunStatus.SUCCEEDED, response_id=result.response_id,
                 input_tokens=result.usage.input_tokens, output_tokens=result.usage.output_tokens,
                 total_tokens=result.usage.total_tokens, cost_usd=cost, latency_ms=result.latency_ms,
-            ))
+                budget_borrowed=reservation.borrowed or None,
+            ), reservation)
             log.info("AI %s ok: operation=%s provider=%s prompt=%s v%s tokens=%s/%s latency=%sms",
                      kind, operation, route.client.provider, template.name, template.version,
                      result.usage.input_tokens, result.usage.output_tokens, result.latency_ms)
@@ -255,13 +271,15 @@ class LLMService:
         raise AssertionError("unreachable: the last route either returns or raises")
 
     def _base(self, route: _Route, template: PromptTemplate, operation: str, research_session_id: int | None) -> dict:
+        actor = current_actor()
         return dict(operation=operation, provider=route.client.provider, model=route.model,
                     prompt_name=template.name, prompt_version=template.version,
-                    prompt_hash=template.content_hash, research_session_id=research_session_id)
+                    prompt_hash=template.content_hash, research_session_id=research_session_id,
+                    actor_id=actor.user_id if actor else None)
 
-    def _failed(self, kind: str, base: dict, exc: AIError) -> None:
+    def _failed(self, kind: str, base: dict, exc: AIError, reservation=None) -> None:
         status = AIRunStatus.REFUSED if isinstance(exc, AIRefusalError) else AIRunStatus.FAILED
-        self._record(AIUsageLog(**base, status=status, error_type=exc.__class__.__name__))
+        self._record(AIUsageLog(**base, status=status, error_type=exc.__class__.__name__), reservation)
         log.warning("AI %s failed: operation=%s provider=%s prompt=%s v%s error=%s", kind, base["operation"],
                     base["provider"], base["prompt_name"], base["prompt_version"], exc.__class__.__name__)
 
@@ -281,6 +299,13 @@ class LLMService:
         if not self._settings.ai_model:
             raise AIConfigurationError(f"{self._settings.provider.model_env} is not set")
 
+    @staticmethod
+    def estimate_run(template: PromptTemplate, **variables: str) -> int:
+        """The tokens ``run`` reserves for this call: its largest possible usage."""
+        rendered = template.render(**variables)
+        return budget_service.estimate_tokens(
+            len(rendered.instructions) + len(rendered.input_text) + _schema_chars(template), template.max_output_tokens)
+
     def run(
         self,
         template: PromptTemplate,
@@ -291,12 +316,12 @@ class LLMService:
     ) -> AIRun:
         self._require_model()
         rendered = template.render(**variables)
-        self._check_budget(template, operation, research_session_id)
+        estimate = self.estimate_run(template, **variables)
         result, cost, entry = self._call(
             "call", template, operation, research_session_id,
             lambda client, model: client.generate_structured(
                 model=model, instructions=rendered.instructions, input_text=rendered.input_text,
-                schema=template.output_schema, max_output_tokens=template.max_output_tokens))
+                schema=template.output_schema, max_output_tokens=template.max_output_tokens), estimate)
         return AIRun(
             output=result.output,
             model=result.model,
@@ -324,12 +349,14 @@ class LLMService:
         Either provider can continue a conversation the other started.
         """
         self._require_model()
-        self._check_budget(template, operation, research_session_id)
+        estimate = budget_service.estimate_tokens(
+            len(template.instructions) + len(json.dumps(input_items, default=str))
+            + len(json.dumps([t.__dict__ for t in tools], default=str)), template.max_output_tokens)
         turn, cost, entry = self._call(
             "tool step", template, operation, research_session_id,
             lambda client, model: client.generate_with_tools(
                 model=model, instructions=template.instructions, input_items=input_items, tools=tools,
-                max_output_tokens=template.max_output_tokens))
+                max_output_tokens=template.max_output_tokens), estimate)
         return ToolStep(turn=turn, cost_usd=cost, usage_log_id=entry.id)
 
     def stream_text(
@@ -350,10 +377,12 @@ class LLMService:
         """
         self._require_model()
         rendered = template.render(**variables)
-        self._check_budget(template, operation, research_session_id)
+        estimate = budget_service.estimate_tokens(len(rendered.instructions) + len(rendered.input_text),
+                                                  template.max_output_tokens)
         routes = self._routes()
         for i, route in enumerate(routes):
             base = self._base(route, template, operation, research_session_id)
+            reservation = self._reserve(template, operation, research_session_id, estimate, route)
             end: StreamEnd | None = None
             sent = False
             try:
@@ -368,17 +397,22 @@ class LLMService:
                 if end is None:
                     raise AIResponseError("The stream ended without a final response")
             except AIError as exc:
-                self._failed("stream", base, exc)
+                self._failed("stream", base, exc, reservation)
                 if not sent and i + 1 < len(routes) and isinstance(exc, FALLBACK_ERRORS):
                     self._switch(route, routes[i + 1], operation, exc)
                     continue
                 raise
+            except BaseException:  # includes the reader going away (GeneratorExit)
+                budget_service.release_now(reservation)
+                raise
             cost = self._cost(end.usage, route)
+            self._warn_if_over(end.usage, estimate, operation)
             entry = self._record(AIUsageLog(
                 **{**base, "model": end.model}, status=AIRunStatus.SUCCEEDED, response_id=end.response_id,
                 input_tokens=end.usage.input_tokens, output_tokens=end.usage.output_tokens,
                 total_tokens=end.usage.total_tokens, cost_usd=cost, latency_ms=end.latency_ms,
-            ))
+                budget_borrowed=reservation.borrowed or None,
+            ), reservation)
             log.info("AI stream ok: operation=%s provider=%s prompt=%s v%s tokens=%s/%s latency=%sms",
                      operation, route.client.provider, template.name, template.version,
                      end.usage.input_tokens, end.usage.output_tokens, end.latency_ms)
@@ -386,30 +420,31 @@ class LLMService:
                                usage_log_id=entry.id)
             return
 
-    def _check_budget(self, template: PromptTemplate, operation: str, research_session_id: int | None) -> None:
-        settings = self._settings
-        if settings.ai_daily_token_limit is None and settings.ai_daily_cost_limit_usd is None:
-            return
-        tokens, cost = _today_usage()
-        message = None
-        if settings.ai_daily_token_limit is not None and tokens >= settings.ai_daily_token_limit:
-            message = (f"Today's AI usage limit has been reached ({tokens:,} of {settings.ai_daily_token_limit:,} "
-                       "tokens). It resets at 00:00 UTC; an admin can raise AI_DAILY_TOKEN_LIMIT.")
-        elif settings.ai_daily_cost_limit_usd is not None and cost >= settings.ai_daily_cost_limit_usd:
-            message = (f"Today's AI spending limit has been reached (${cost:.4f} of "
-                       f"${settings.ai_daily_cost_limit_usd:.2f}). It resets at 00:00 UTC; an admin can raise "
-                       "AI_DAILY_COST_LIMIT_USD.")
-        if message:
-            self._record(AIUsageLog(operation=operation, provider=getattr(self._client, "provider", settings.provider.key),
-                                    model=settings.ai_model or "", prompt_name=template.name,
-                                    prompt_version=template.version, prompt_hash=template.content_hash,
-                                    status=AIRunStatus.FAILED, error_type="AIBudgetExceededError",
-                                    research_session_id=research_session_id))
-            raise AIBudgetExceededError(message)
+    def _reserve(self, template: PromptTemplate, operation: str, research_session_id: int | None,
+                 estimate: int, route: _Route):
+        """Reserve this attempt's largest possible usage, or refuse (logged) with a clear message."""
+        prices = route_prices(self._settings, route.primary)
+        cost = None if prices is None else round(estimate / 1_000_000 * max(prices), 8)
+        actor = current_actor()
+        try:
+            return budget_service.reserve(self._settings, tokens=estimate, cost_usd=cost,
+                                          actor_id=actor.user_id if actor else None)
+        except budget_service.BudgetRefused as exc:
+            self._record(AIUsageLog(**self._base(route, template, operation, research_session_id),
+                                    status=AIRunStatus.FAILED, error_type="AIBudgetExceededError"))
+            raise AIBudgetExceededError(exc.user_message) from None
 
     @staticmethod
-    def _record(entry: AIUsageLog) -> AIUsageLog:
+    def _warn_if_over(usage: LLMUsage, estimate: int, operation: str) -> None:
+        if usage.total_tokens is not None and usage.total_tokens > estimate:
+            log.warning("AI usage above its reservation: operation=%s used=%s reserved=%s",
+                        operation, usage.total_tokens, estimate)
+
+    @staticmethod
+    def _record(entry: AIUsageLog, reservation=None) -> AIUsageLog:
+        """Write a usage row and release its reservation in the same transaction."""
         with session_scope() as session:
+            budget_service.release(session, reservation)
             return repo.add(session, entry)
 
 

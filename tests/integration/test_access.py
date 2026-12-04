@@ -30,7 +30,7 @@ def make_user(email, role, active=True) -> Actor:
     ("viewer", set()),
     ("researcher", {"research.write", "projects.write"}),
     ("editor", {"research.write", "projects.write", "editorial.decide"}),
-    ("admin", set(PERMISSIONS)),  # includes system.view
+    ("admin", set(PERMISSIONS) - {"budget.manage"}),  # includes system.view; budget shares are owners' (§C8.2)
     ("owner", set(PERMISSIONS)),
 ])
 def test_permission_matrix(role, allowed):
@@ -66,6 +66,8 @@ GUARDED = {
     "services.source_quality_service": {"add_dependency": "research.write", "remove_dependency": "research.write",
                                         "assess_quality": "research.write"},
     "services.dossier_service": {"save_dossier": "editorial.decide"},
+    "services.budget_service": {"set_share": "budget.manage", "clear_share": "budget.manage",
+                                "get_share": "budget.manage"},
     "services.idea_service": {"generate_concepts": "research.write", "create_agent_concept": "research.write", "set_creative_status": "editorial.decide"},
     "services.llm_service": {"check_connection": "settings.manage", "usage_summary": "system.view",
                              "recent_usage": "system.view", "today_usage": "system.view"},

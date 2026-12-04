@@ -10,6 +10,8 @@ checks apply. Nothing here decides permissions itself.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +23,7 @@ from api.auth import current_request_actor
 from core.access import Actor, acting_as
 from core.enums import CreativeStatus, MemberRole, ProjectStatus
 from schemas.research import ProjectInput
+from services import budget_service
 from services import (dossier_service, idea_service, library_service, llm_service, project_service, registry_service,
                       research_service, user_service, workspace_service)
 from services.evidence_service import RuleViolation
@@ -215,6 +218,30 @@ def set_active(user_id: int, body: ActiveBody, actor: Actor = person) -> dict:
     with acting_as(actor):
         user_service.set_active(user_id, body.active)
         return {"ok": True}
+
+
+class AIShareBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    share: float | None = Field(None, ge=0.05, le=1.0)  # None returns the person to the default share
+    reason: str = Field(min_length=3, max_length=500)
+    expires_at: datetime | None = None
+
+
+@router.get("/users/{user_id}/ai-share", tags=["team"])
+def get_ai_share(user_id: int, actor: Actor = person) -> budget_service.ShareView:
+    """A person's share of the daily AI budget (owners only, §C8.2)."""
+    with acting_as(actor):
+        return budget_service.get_share(user_id)
+
+
+@router.post("/users/{user_id}/ai-share", tags=["team"])
+def set_ai_share(user_id: int, body: AIShareBody, actor: Actor = person) -> budget_service.ShareView:
+    """Set (or, with no share, clear) a person's share, with a reason and an optional expiry. Audited."""
+    with acting_as(actor):
+        if body.share is None:
+            budget_service.clear_share(user_id, body.reason)
+            return budget_service.get_share(user_id)
+        return budget_service.set_share(user_id, body.share, body.reason, body.expires_at)
 
 
 @router.get("/audit", tags=["team"])

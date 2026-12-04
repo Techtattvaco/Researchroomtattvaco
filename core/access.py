@@ -36,6 +36,8 @@ PERMISSIONS: dict[str, str] = {
     # Read system configuration, AI usage, provider details and health checks.
     "system.view": MemberRole.ADMIN.value,
     "audit.view": MemberRole.ADMIN.value,
+    # Set a person's share of the daily AI budget (PRODUCT_AUDIT.md §C8.2: owners only).
+    "budget.manage": MemberRole.OWNER.value,
 }
 
 PERMISSION_DESCRIPTIONS = {
@@ -47,6 +49,7 @@ PERMISSION_DESCRIPTIONS = {
     "settings.manage": "run AI connection tests and manage settings",
     "system.view": "view system configuration, AI usage and health",
     "audit.view": "read the audit trail",
+    "budget.manage": "set a person's share of the daily AI budget",
 }
 
 

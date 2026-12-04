@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -631,6 +632,49 @@ class AIUsageLog(CreatedAtMixin, Base):
         fk("research_sessions.id", "SET NULL"), index=True
     )
     actor_id: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    # True when the call went beyond the person's daily share, using unused capacity (§C8.2).
+    budget_borrowed: Mapped[bool | None] = mapped_column(Boolean)
+
+
+class AIBudgetReservation(CreatedAtMixin, Base):
+    """An AI call in flight: its largest possible usage, held against the daily caps until the
+    call is recorded (P0 T11, §C8.2). Deleted when the call ends; ignored once expired (a
+    process that died mid-call frees its reservation that way)."""
+
+    __tablename__ = "ai_budget_reservations"
+    __table_args__ = (Index("ix_ai_budget_reservations_expires_at", "expires_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"), index=True)
+    tokens: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AIBudgetOverride(CreatedAtMixin, Base):
+    """An owner's setting of one person's share of the daily AI budget (§C8.2), with a reason
+    and an optional expiry. Changes are audited."""
+
+    __tablename__ = "ai_budget_overrides"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(fk("users.id", "CASCADE"), unique=True)
+    share: Mapped[float] = mapped_column()
+    reason: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    set_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+
+
+class RateLimitEvent(CreatedAtMixin, Base):
+    """One counted request (an AI-starting request or an upload) for per-person rate limits
+    (P0 T12, D-28). Rows older than the longest window are deleted as new ones arrive."""
+
+    __tablename__ = "rate_limit_events"
+    __table_args__ = (Index("ix_rate_limit_events_actor_kind_created", "actor_id", "kind", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(fk("users.id", "CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
 
 
 class AuditLog(CreatedAtMixin, Base):

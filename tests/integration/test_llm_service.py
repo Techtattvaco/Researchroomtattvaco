@@ -152,16 +152,20 @@ def test_daily_token_cap_refuses_and_logs(settings):
 
     from core.exceptions import AIBudgetExceededError
 
-    capped = dc_replace(settings, ai_daily_token_limit=2000)
+    # Each call reserves its largest possible usage first, so the cap is never overshot (P0 T11).
+    estimate = LLMService.estimate_run(HEALTH_CHECK)
+    cap = 1500 + estimate - 1                              # room for one call's reservation, not two
+    capped = dc_replace(settings, ai_daily_token_limit=cap)
     service = LLMService(FakeClient(), capped)
-    service.run(HEALTH_CHECK, operation="first")          # 1,500 tokens: under the cap
-    service.run(HEALTH_CHECK, operation="second")         # starts under the cap (soft cap), ends at 3,000
+    service.run(HEALTH_CHECK, operation="first")          # 1,500 tokens recorded
     client = FakeClient()
-    with pytest.raises(AIBudgetExceededError, match="2,000 tokens"):
-        LLMService(client, capped).run(HEALTH_CHECK, operation="third")
-    assert client.calls == [], "the provider is not called once the cap is reached"
+    with pytest.raises(AIBudgetExceededError, match="Not enough of today's AI usage limit is left"):
+        LLMService(client, capped).run(HEALTH_CHECK, operation="second")
+    assert client.calls == [], "the provider is not called when the call might not fit"
     assert logs()[-1].error_type == "AIBudgetExceededError" and logs()[-1].status == "failed"
-    assert llm_service.today_usage()[0] == 3000
+    assert llm_service.today_usage()[0] == 1500 and llm_service.today_usage()[0] <= cap
+    with pytest.raises(AIBudgetExceededError, match="limit has been reached"):
+        LLMService(FakeClient(), dc_replace(settings, ai_daily_token_limit=1500)).run(HEALTH_CHECK, operation="third")
 
 
 def test_daily_cost_cap(settings):
@@ -169,8 +173,9 @@ def test_daily_cost_cap(settings):
 
     from core.exceptions import AIBudgetExceededError
 
+    estimate_cost_usd = LLMService.estimate_run(HEALTH_CHECK) / 1e6 * 8.0  # reserved at the higher price
     priced = dc_replace(settings, ai_input_cost_per_million=2.0, ai_output_cost_per_million=8.0,
-                        ai_daily_cost_limit_usd=0.005)
+                        ai_daily_cost_limit_usd=0.006 + estimate_cost_usd - 1e-6)
     LLMService(FakeClient(), priced).run(HEALTH_CHECK, operation="a")   # costs $0.006
     with pytest.raises(AIBudgetExceededError, match="spending limit"):
         LLMService(FakeClient(), priced).run(HEALTH_CHECK, operation="b")

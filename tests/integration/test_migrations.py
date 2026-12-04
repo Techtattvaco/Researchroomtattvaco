@@ -16,6 +16,7 @@ EXPECTED_TABLES = {
     "source_registry_entries", "audit_logs", "ai_usage_logs", "research_plans", "session_sources",
     "agent_runs", "agent_steps", "agent_proposals", "copilot_messages", "jobs", "embeddings", "eval_runs", "research_briefs",
     "ai_claim_suggestions", "job_attempts",
+    "ai_budget_reservations", "ai_budget_overrides", "rate_limit_events",
 }
 
 
