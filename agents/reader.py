@@ -57,9 +57,9 @@ def _search(ctx: RunContext, args: SearchArgs) -> dict:
     query = " ".join(args.query.split())[:120]
     if not query:
         return {"error": "Empty query."}
-    done = ctx.scratch.get("searches", 0)
-    if done >= MAX_SEARCHES:
-        raise RuleViolation(f"Search limit reached ({MAX_SEARCHES}). Propose from what you have, then call finish.")
+    done, limit = ctx.scratch.get("searches", 0), ctx.scratch.get("max_searches", MAX_SEARCHES)
+    if done >= limit:
+        raise RuleViolation(f"Search limit reached ({limit}). Propose from what you have, then call finish.")
     ctx.scratch["searches"] = done + 1
     passages = document_service.search_session_passages(ctx.research_session_id, query, args.document_id,
                                                         limit=SEARCH_LIMIT)
@@ -71,7 +71,7 @@ def _search(ctx: RunContext, args: SearchArgs) -> dict:
         results.append({"passage_id": p.chunk_id, "document_id": p.document_id, "where": _where(p),
                         "text": text[:SNIPPET_CHARS] + ("…" if len(text) > SNIPPET_CHARS else "")})
     if not results:
-        return {"query": query, "results": [], "hint": "No passage contains all these words. Try fewer words."}
+        return {"query": query, "results": [], "hint": "No passage contains any of these words. Try other words."}
     return {"query": query, "results": results}
 
 

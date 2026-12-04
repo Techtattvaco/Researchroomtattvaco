@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agents import runtime
+from agents import deep_research, runtime
 from agents.scout import run_scout, start_research
 from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
@@ -48,7 +48,7 @@ from core.exceptions import (
 )
 from schemas.research import ResearchInput
 from core.logging_config import get_logger
-from services import copilot_service, fulltext_service, llm_service, proposal_service, research_service, source_service, user_service
+from services import brief_service, copilot_service, fulltext_service, llm_service, proposal_service, research_service, source_service, user_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
 from services.user_service import AccessNotGranted, NotSignedIn
@@ -65,8 +65,10 @@ TERMINAL_RUN_STATUSES = {"completed", "failed", "stopped"}
 
 
 def _is_stale(view: runtime.RunView) -> bool:
-    created = view.created_at if view.created_at.tzinfo else view.created_at.replace(tzinfo=timezone.utc)
-    return created < datetime.now(timezone.utc) - runtime.STALE_AFTER
+    """An active run with no activity for STALE_AFTER was cut off (long runs keep adding steps)."""
+    times = [view.created_at, view.started_at, *(s.created_at for s in view.steps[-1:])]
+    last = max(t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in times if t is not None)
+    return last < datetime.now(timezone.utc) - runtime.STALE_AFTER
 
 
 def _sse(event: str, data) -> str:
@@ -266,6 +268,23 @@ def _register_routes(app: FastAPI) -> None:
         with acting_as(actor):
             job_id = fulltext_service.request(session_id, source_id, force=True)
             return {"queued": job_id is not None, "job_id": job_id}
+
+    # Deep research
+
+    @app.post(f"{PREFIX}/research/sessions/{{session_id}}/agents/deep", tags=["agents"])
+    def start_deep_research(session_id: int, actor: Actor = person) -> dict:
+        """One click: plan, find sources, fetch full texts, read them and write a cited brief, in
+        the background. Follow it with ``GET /agent-runs/{id}/events``."""
+        with acting_as(actor):
+            if runtime.count_active_runs(actor.user_id) >= MAX_ACTIVE_RUNS_PER_PERSON:
+                raise RuleViolation("You already have an agent running. Wait for it to finish or stop it.")
+            return {"run": runtime.get_run(deep_research.start(session_id))}
+
+    @app.get(f"{PREFIX}/research/sessions/{{session_id}}/briefs", tags=["agents"])
+    def research_briefs(session_id: int, actor: Actor = person) -> list[brief_service.BriefView]:
+        with acting_as(actor):
+            research_service.get_session(session_id)
+            return brief_service.briefs(session_id)
 
     # Agents
 

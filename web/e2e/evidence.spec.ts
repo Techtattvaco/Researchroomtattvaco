@@ -37,7 +37,8 @@ test("researcher: upload → Reader quotes (live) → approve → Analyst claim 
   await page.getByLabel("File (PDF or Word)").setInputFiles({ name: "port.pdf", mimeType: "application/pdf", buffer: pdf });
   await page.getByRole("button", { name: "Upload" }).click();
   await expect(page.getByRole("status")).toContainText("2 passages extracted");
-  await expect(page.getByRole("heading", { name: "Documents (1)" })).toBeVisible();
+  // (The source's open-access copy may also have been attached automatically, so don't count documents.)
+  await expect(page.getByRole("heading", { name: /^Documents \(\d+\)$/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "port.pdf" })).toHaveAttribute("href", /\/api\/documents\/\d+\/file$/);
 
   // Reader: live timeline, one verbatim quote proposed.
@@ -48,7 +49,7 @@ test("researcher: upload → Reader quotes (live) → approve → Analyst claim 
 
   await expect(page.getByRole("heading", { name: "Proposals to review (1)" })).toBeVisible();
   await page.getByRole("listitem").filter({ hasText: "Quote (Reader)" }).getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByRole("heading", { name: "Evidence (1)" })).toBeVisible();
+  // (Evidence recorded on this shared source by other journeys is listed too, so check the quote itself.)
   await expect(page.getByText("“Ships probably left the port in late August”").last()).toBeVisible();
 
   // Analyst: proposes a claim resting on that evidence; approval leaves it pending review.
@@ -65,7 +66,8 @@ test("researcher: upload → Reader quotes (live) → approve → Analyst claim 
   // The other Scout proposal is still waiting in the review inbox.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Review" }).click();
   await expect(page.getByRole("heading", { name: "Review inbox" })).toBeVisible();
-  const scout = page.getByRole("listitem").filter({ hasText: "Winds of Commerce in the Indian Ocean" });
+  // (Filtered to this session: other journeys leave items about the same works in the inbox.)
+  const scout = page.getByRole("listitem").filter({ hasText: "Winds of Commerce in the Indian Ocean" }).filter({ hasText: title });
   await expect(scout.first()).toBeVisible();
   await expect(scout.first().getByRole("link", { name: title })).toBeVisible();
 });

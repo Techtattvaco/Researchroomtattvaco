@@ -267,3 +267,10 @@ export async function findFullText(sessionId: number, sourceId: number): Promise
   refresh();
   return null;
 }
+
+// --- Deep research ---
+
+export async function startDeepResearch(sessionId: number): Promise<{ runId?: number; error?: string }> {
+  const res = await apiPost<{ run: RunView }>(`/research/sessions/${id(sessionId)}/agents/deep`);
+  return res.ok ? { runId: res.data.run.id } : { error: res.error.message };
+}

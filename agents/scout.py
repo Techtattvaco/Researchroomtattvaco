@@ -44,9 +44,9 @@ def _search(ctx: RunContext, args: SearchArgs) -> dict:
         return {"error": "Empty query."}
     # Enforced here, not just asked for in the prompt: a live run on a thin topic made 8
     # searches and ran out of steps before proposing or reporting.
-    done = ctx.scratch.get("searches", 0)
-    if done >= MAX_SEARCHES:
-        raise RuleViolation(f"Search limit reached ({MAX_SEARCHES}). Propose from the results you have, "
+    done, limit = ctx.scratch.get("searches", 0), ctx.scratch.get("max_searches", MAX_SEARCHES)
+    if done >= limit:
+        raise RuleViolation(f"Search limit reached ({limit}). Propose from the results you have, "
                             "or record the gaps, then call finish.")
     ctx.scratch["searches"] = done + 1
     response = source_service.search(query, limit=SEARCH_LIMIT)
@@ -77,6 +77,9 @@ def _propose(ctx: RunContext, args: ProposeArgs) -> dict:
     candidate, query = seen[args.source_id]
     if candidate.is_retracted:
         raise RuleViolation("This work is retracted and cannot be proposed.")
+    if ctx.scratch.get("open_access_only") and not candidate.is_open_access:
+        raise RuleViolation("This run can only use works with an open-access full text (marked open_access in "
+                            "the results). Propose an open-access work, or search again.")
     if (candidate.provider, candidate.external_id) in ctx.scratch.get("registered", set()):
         raise RuleViolation("This source is already registered to the session.")
     proposed = ctx.scratch.setdefault("proposed", set())
@@ -149,20 +152,26 @@ def _scout_job(ctx: jobs.JobContext) -> None:
     """Runs when the job starts (possibly after a restart): the inputs reflect the session then."""
     sid, run_id = ctx.params["research_session_id"], ctx.run_id
     if ctx.params.get("plan_first"):
-        plan = research_service.latest_plan(sid)
-        if plan is None or plan.review_status == PlanReviewStatus.REJECTED:
-            record_note(run_id, "Drafting a research plan…", event="plan_started")
-            try:
-                new = research_service.generate_plan(sid, llm=ctx.llm)
-                record_note(run_id, f"Drafted research plan version {new.version}. It needs an editor's review.",
-                            event="plan_ready", plan_version=new.version)
-            except AIError as exc:
-                record_note(run_id, f"Couldn't draft a plan ({exc.user_message}) Searching from the question instead.",
-                            event="plan_failed")
-        else:
-            record_note(run_id, f"Using research plan version {plan.version} ({plan.review_status}).",
-                        event="plan_reused", plan_version=plan.version)
+        ensure_plan(sid, run_id, ctx.llm)
     execute_run(SCOUT, run_id, llm=ctx.llm, **_inputs(sid, ctx.params.get("max_proposals", MAX_PROPOSALS)))
+
+
+def ensure_plan(sid: int, run_id: int, llm=None) -> None:
+    """Use the latest plan unless there is none or it was rejected; then draft one (stored
+    unreviewed). Notes on ``run_id``'s timeline say which. A failed draft is noted, not raised."""
+    plan = research_service.latest_plan(sid)
+    if plan is None or plan.review_status == PlanReviewStatus.REJECTED:
+        record_note(run_id, "Drafting a research plan…", event="plan_started")
+        try:
+            new = research_service.generate_plan(sid, llm=llm)
+            record_note(run_id, f"Drafted research plan version {new.version}. It needs an editor's review.",
+                        event="plan_ready", plan_version=new.version)
+        except AIError as exc:
+            record_note(run_id, f"Couldn't draft a plan ({exc.user_message}) Searching from the question instead.",
+                        event="plan_failed")
+    else:
+        record_note(run_id, f"Using research plan version {plan.version} ({plan.review_status}).",
+                    event="plan_reused", plan_version=plan.version)
 
 
 def _create(research_session_id: int, limits: Limits | None, goal_prefix: str = "Find and propose sources for") -> int:

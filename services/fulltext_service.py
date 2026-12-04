@@ -16,6 +16,8 @@ The Reader can then read it; nobody has to find and upload the file.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlparse
@@ -82,9 +84,22 @@ def request(session_id: int, source_id: int, *, force: bool = False) -> int | No
     return jobs.enqueue(JOB, params={"research_session_id": session_id, "source_id": source_id})
 
 
+_automatic_off: ContextVar[bool] = ContextVar("fulltext_automatic_off", default=False)
+
+
+@contextmanager
+def automatic_off():
+    """Within this block, registering a source doesn't queue a fetch (the caller fetches itself)."""
+    token = _automatic_off.set(True)
+    try:
+        yield
+    finally:
+        _automatic_off.reset(token)
+
+
 def request_automatically(session_id: int, source_id: int) -> None:
     """Called after a source is registered. Best effort: never breaks the registration."""
-    if not get_settings().fulltext_fetch:
+    if not get_settings().fulltext_fetch or _automatic_off.get():
         return
     try:
         request(session_id, source_id)

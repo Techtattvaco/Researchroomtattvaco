@@ -891,3 +891,25 @@ class EvalRun(CreatedAtMixin, Base):
     cost_usd: Mapped[float | None] = mapped_column()
     git_commit: Mapped[str | None] = mapped_column(String(40))
     details: Mapped[dict[str, Any]] = mapped_column(default=dict)  # per-case outcomes, for the record
+
+
+# --- Deep research (research briefs) ------------------------------------------------------------
+
+
+class ResearchBrief(CreatedAtMixin, Base):
+    """A short cited report from a Deep research run, built only from quotes the Reader copied word
+    for word from documents in that run. A draft: the quotes are unreviewed evidence proposals until
+    a person approves them. ``data`` holds the checked sections (each sentence with its quote ids),
+    a snapshot of the cited quotes, and how many sentences were removed for lacking a citation."""
+
+    __tablename__ = "research_briefs"
+    __table_args__ = (Index("ix_research_briefs_session_created", "research_session_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    research_session_id: Mapped[int] = mapped_column(fk("research_sessions.id", "CASCADE"))
+    run_id: Mapped[int | None] = mapped_column(fk("agent_runs.id", "SET NULL"))
+    created_by: Mapped[int | None] = mapped_column(fk("users.id", "SET NULL"))
+    title: Mapped[str] = mapped_column(String(300))
+    content: Mapped[str] = mapped_column(Text)  # the checked brief as text, with [Q<id>] markers
+    data: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    ai_usage_log_id: Mapped[int | None] = mapped_column(fk("ai_usage_logs.id", "SET NULL"))
