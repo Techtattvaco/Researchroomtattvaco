@@ -157,6 +157,16 @@ def test_model_not_found_sentence_is_kept(ctx):
     assert of(events, "sentence")[0]["status"] == "not_found"
 
 
+def test_not_found_prefix_cannot_carry_an_uncited_fact(ctx):
+    """CR-02: the gap wording can't smuggle a fact past the citation check."""
+    events, _ = ask(ctx, "When was the fort rebuilt?",
+                    [f"Ships left in late August [E{ctx.e1}].\n"
+                     "Not found in this session's evidence, but in 1857 the fort was rebuilt.\n"])
+    texts = [s["text"] for s in of(events, "sentence")]
+    assert texts == ["Ships left in late August."]
+    assert of(events, "done")[0]["message"]["removed"] == 1
+
+
 def test_no_matching_records_means_no_model_call(ctx):
     for i in range(copilot_service.MAX_EVIDENCE):  # a session too big to send whole
         ctx.evidence(f"Unrelated ledger entry number {i} about cotton.")

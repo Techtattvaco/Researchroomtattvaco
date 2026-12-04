@@ -27,7 +27,7 @@ class CopilotAnswer(BaseModel):
 
 COPILOT_ANSWER = PromptTemplate(
     name="copilot_answer",
-    version=1,
+    version=2,
     description="Research Copilot: answer a question from the session's stored evidence and claims, citing each sentence.",
     instructions=(
         "You are the Research Copilot in Research Room, a research workspace for film, television and "
@@ -42,7 +42,9 @@ COPILOT_ANSWER = PromptTemplate(
         "\"Ships left Calicut in late August [E14].\" or \"[E3][C7]\". Use only ids from the records given; never "
         "invent an id. A sentence without a valid citation is deleted before the person sees it.\n"
         f"2. If the records do not answer the question, or part of it, write a sentence that begins exactly "
-        f"\"{NOT_FOUND_PREFIX}\" and names what is missing. That sentence needs no citation. Never fill gaps from "
+        f"\"{NOT_FOUND_PREFIX}\", then a colon and a short phrase naming what is missing, for example "
+        f"\"{NOT_FOUND_PREFIX}: the date of the first steamship.\" Put nothing else in that sentence: no "
+        "numbers or dates, no commas, and no facts. Only then does it need no citation. Never fill gaps from "
         "general knowledge, and do not guess.\n"
         "3. When you rely on a claim, say what its status is in words (for example \"an unverified claim\" or \"a "
         "claim an editor marked supported\"), and prefer citing the evidence behind it.\n"

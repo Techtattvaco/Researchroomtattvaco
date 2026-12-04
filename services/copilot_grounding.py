@@ -6,8 +6,13 @@
 - Citation markers are ``[E14]`` (evidence), ``[C7]`` (claim) and ``[Q3]`` (a quote in a research brief); ``[E3, E5]`` and ``[E3][C7]``
   also work. A marker placed after the full stop ("… 1852. [E3]") belongs to that sentence.
 - A sentence is kept when it cites at least one record that was actually given to the model
-  this turn. Markers for other ids are dropped (the model may not invent records). A sentence
-  beginning "Not found" is kept without a citation. Every other sentence is removed.
+  this turn. Markers for other ids are dropped (the model may not invent records). A *gap
+  statement* is kept without a citation. Every other sentence is removed.
+- A gap statement begins "Not found" and then only names what is missing, in one short phrase:
+  at most ``GAP_MAX_WORDS`` words, no digits (dates, numbers), no commas, semicolons or dashes,
+  and none of the words that start a second statement ("but", "however", "because"…). So "Not
+  found in the sources, but in 1857 X happened." is not a gap statement: without a valid
+  citation it is removed like any other uncited sentence (CR-02).
 
 ``SentenceStream`` applies the same split to streamed text, releasing a sentence only once the
 next one has begun, so a citation that arrives just after the full stop is never missed.
@@ -35,6 +40,12 @@ ABBREVIATIONS = frozenset({
     "eds", "e.g", "i.e", "vs", "approx", "jr", "sr", "col", "gen", "lt", "capt", "rev", "fol", "ff", "ch",
 })
 NOT_FOUND_START = "not found"
+GAP_MAX_WORDS = 25
+# Words that turn a gap statement into a claim ("…, but X happened", "…, because Y").
+_GAP_FORBIDDEN = re.compile(
+    r"\d|[,;—–]|\s-\s|\b(?:but|however|although|though|whereas|yet|instead|nevertheless|nonetheless|"
+    r"except|because|since|while|actually|indeed|in fact|according to|historians|scholars|records show|"
+    r"it is known|known to)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -90,6 +101,14 @@ def split_units(text: str) -> list[str]:
     return units
 
 
+def is_gap_statement(text: str) -> bool:
+    """True for a sentence that only says what was not found (see the module notes)."""
+    body = text.lstrip("\"“'‘( ")
+    if not body.lower().startswith(NOT_FOUND_START):
+        return False
+    return len(body.split()) <= GAP_MAX_WORDS and not _GAP_FORBIDDEN.search(body)
+
+
 def check(unit: str, allowed: set[str]) -> Sentence | None:
     """Judge one sentence. None for a fragment with no words (e.g. a stray marker)."""
     keys = citation_keys(unit)
@@ -100,7 +119,7 @@ def check(unit: str, allowed: set[str]) -> Sentence | None:
         return None
     valid = tuple(k for k in keys if k in allowed)
     invented = tuple(k for k in keys if k not in allowed)
-    if text.lstrip("\"“'‘( ").lower().startswith(NOT_FOUND_START):
+    if is_gap_statement(text):
         return Sentence(text, valid, NOT_FOUND, invented)
     return Sentence(text, valid, CITED if valid else REMOVED, invented)
 

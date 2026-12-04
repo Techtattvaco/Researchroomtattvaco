@@ -12,6 +12,7 @@ from services.copilot_grounding import (
     check,
     citation_keys,
     ground,
+    is_gap_statement,
     split_units,
 )
 
@@ -43,6 +44,37 @@ def test_invented_ids_do_not_count():
 def test_not_found_needs_no_citation():
     out = statuses("Not found in this session's evidence: the date of the first steamship.")
     assert out[0][2] == NOT_FOUND
+
+
+@pytest.mark.parametrize("text", [
+    "Not found in the sources, but in 1857 the fort was rebuilt.",          # CR-02: the bypass
+    "Not found in this session's evidence, the fort was built by the Zamorin.",
+    "Not found in this session's evidence; historians agree the port closed early.",
+    "Not found in the sources read because the Dutch burned the archive.",
+    "Not found in the sources read: the 1662 treaty.",                       # a date smuggled in
+    "Not found in the sources read: the fleet however sailed every August.",
+    "Not found in the sources read — the Portuguese controlled the trade.",
+    "Not found here " + "and more words " * 10 + "about the trade.",          # too long
+])
+def test_not_found_that_asserts_something_is_not_a_gap_statement(text):
+    [s] = ground(text, ALLOWED)
+    assert s.status == REMOVED
+
+
+def test_not_found_with_a_valid_citation_is_judged_as_a_cited_sentence():
+    [s] = ground("Not found in the sources, but ships sailed in August [E1].", ALLOWED)
+    assert s.status == CITED and s.citations == ("E1",)
+
+
+@pytest.mark.parametrize("text", [
+    "Not found in this session's evidence: return voyages are not recorded.",
+    "Not found in the sources read: how long the return voyage took.",
+    "“Not found in the sources read: who financed the fleet.”",
+    "not found in the sources read: X.",
+])
+def test_plain_gap_statements_are_kept(text):
+    assert is_gap_statement(ground(text, ALLOWED)[0].text)
+    assert ground(text, ALLOWED)[0].status == NOT_FOUND
 
 
 def test_citation_after_the_full_stop_belongs_to_that_sentence():

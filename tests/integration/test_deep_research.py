@@ -176,6 +176,16 @@ def test_brief_parse_keeps_headings_and_checks_every_sentence():
     assert [x["text"] for x in sections[0]["sentences"]] == ["A fact."] and removed == 2
 
 
+def test_brief_gap_section_cannot_carry_an_uncited_fact():
+    """CR-02 in the brief: a 'Not found' sentence that asserts something is removed."""
+    sections, removed = brief_service.parse(
+        "## One\nA fact [Q1].\n## Gaps\nNot found in the sources read, but in 1857 the fort was rebuilt.\n"
+        "Not found in the sources read: how long the return voyage took.", {"Q1"})
+    gaps = next(s for s in sections if s["heading"] == "Gaps")
+    assert [x["text"] for x in gaps["sentences"]] == ["Not found in the sources read: how long the return voyage took."]
+    assert removed == 1
+
+
 def test_deep_research_over_http(world, monkeypatch):
     from fastapi.testclient import TestClient
 
