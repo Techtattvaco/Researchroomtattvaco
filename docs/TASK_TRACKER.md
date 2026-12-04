@@ -171,6 +171,8 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 | 5 | Writer and Ideation agents; every Streamlit page moved to the web app | Complete, live | `web/e2e/workspace.spec.ts`, `web/e2e/evidence-manage.spec.ts`, `test_writer.py`, `test_ideation.py`, `test_api_workspace.py`, `test_api_evidence.py` |
 | 5 (step 6) | Retire Streamlit: remove the "Classic app" link and the Streamlit code; switch off Streamlit Community Cloud | Complete in code (0.18.0); switching off the Streamlit Cloud app is an owner action | Full suite passes without Streamlit installed |
 | 6 | Search by meaning (pgvector), agent quality tracking, cost dashboard, CI checks on every pull request | Complete, live (search by meaning needs `EMBEDDINGS_PROVIDER=supabase` to switch on) | `web/e2e/insights.spec.ts`, `test_search_meaning.py` |
+| After 6 | Automatic open-access full texts: a registered source's free copy is found, downloaded safely and attached as a document | Complete, live | `test_fulltext.py`, `web/e2e/studio.spec.ts` |
+| After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | In review (branch `deep-research`); migration 0017 to apply before merging | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
 
 ## Original milestones
 
