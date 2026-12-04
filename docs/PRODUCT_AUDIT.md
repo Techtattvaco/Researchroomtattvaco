@@ -1026,7 +1026,7 @@ Research Room is a working, well-guarded product for one part of the intended jo
 - File storage and CORS settings are missing from `render.yaml`, so they may not be set (SR-03).
 - CI doesn't run PostgreSQL tests, although `CLAUDE.md` says it does (SR-04).
 
-**Modules in the audit brief that don't exist:** Cultural Intelligence, Video Intelligence and Geographic Research (MM-01–03). There is also no model of connections, entities or a timeline (MM-05), and the Source Registry is a read-only list containing only OpenAlex (MM-04). None of these appear in the repo's own plan or tracker; they come from other TattvaCo documents. Version 2 of this review treats them as in scope (§A7).
+**Modules in the audit brief that don't exist:** Cultural Intelligence, Video Intelligence and Geographic Research (MM-01–03). There is also no model of connections, entities or a timeline (MM-05), and the Source Registry is a read-only list containing only OpenAlex (MM-04). None of these appear in the repo's own plan or tracker; they come from other TattvaCo documents. Version 2 of this review treats them as in scope (§C8).
 
 **Journey coverage today:**
 
