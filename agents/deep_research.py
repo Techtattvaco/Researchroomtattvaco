@@ -146,6 +146,21 @@ def _extract_quotes(sid: int, run_id: int, passages: list, llm) -> tuple[int, in
     return kept, dropped
 
 
+def _support_note(brief) -> str:
+    """What the support check did to the brief, in plain words (recorded, not the model's account)."""
+    partly = sum(1 for sec in brief.sections for x in sec["sentences"] if x.get("support") == "partially_supports")
+    unchecked = sum(1 for sec in brief.sections for x in sec["sentences"] if x.get("support") == "unchecked")
+    if brief.support_check == "unavailable":
+        return "Couldn't check the sentences against their quotes (the AI check was unavailable); they are marked unchecked."
+    if brief.support_check == "not_run":
+        return "No cited sentences to check against their quotes."
+    parts = [f"{len(brief.unsupported)} removed because their quotes don't say that" if brief.unsupported else None,
+             f"{partly} marked partly supported" if partly else None,
+             f"{unchecked} couldn't be checked" if unchecked else None]
+    done = "; ".join(p for p in parts if p) or "every sentence is supported by its quotes"
+    return f"Checked every sentence against its quotes: {done}."
+
+
 def _sources_to_fetch(sid: int) -> list[tuple[int, str]]:
     """Session sources with no readable document and no settled full-text outcome."""
     with session_scope() as s:
@@ -230,6 +245,7 @@ def _deep_research_job(ctx: jobs.JobContext) -> None:
             record_note(run_id, f"Research brief written: {len(brief.sections)} sections, {sentences} sentences, "
                         f"citing {len(brief.quotes)} quotes" + (f"; {brief.removed} uncited sentences removed." if brief.removed else "."),
                         event="brief_ready", brief_id=brief.id)
+            record_note(run_id, _support_note(brief), event="support_checked")
             summary = (f"Added {counts['sources']} sources, attached {counts['fetched']} full texts, found "
                        f"{counts['quotes']} quotes and wrote a research brief. Review the quotes to turn them into evidence.")
         else:

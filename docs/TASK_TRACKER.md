@@ -172,7 +172,8 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 | 5 (step 6) | Retire Streamlit: remove the "Classic app" link and the Streamlit code; switch off Streamlit Community Cloud | Complete in code (0.18.0); switching off the Streamlit Cloud app is an owner action | Full suite passes without Streamlit installed |
 | 6 | Search by meaning (pgvector), agent quality tracking, cost dashboard, CI checks on every pull request | Complete, live (search by meaning needs `EMBEDDINGS_PROVIDER=supabase` to switch on) | `web/e2e/insights.spec.ts`, `test_search_meaning.py` |
 | After 6 | Automatic open-access full texts: a registered source's free copy is found, downloaded safely and attached as a document | Complete, live | `test_fulltext.py`, `web/e2e/studio.spec.ts` |
-| After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | In review (branch `deep-research`); migration 0017 to apply before merging | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
+| After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | Complete, live | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
+| After 6 | Support check for briefs: every cited sentence judged against its quotes; unsupported ones removed with the reason, partly supported ones labelled | In review (branch `support-check`); no migration | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; live check on 8 real sentences |
 
 ## Original milestones
 

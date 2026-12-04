@@ -3,6 +3,10 @@
     "version": 1,
     "sha256": "a5e2734280d59fd20fc63a3c9af10c08055bfd62482083b4a8b7792d8ce9cf67"
   },
+  "brief_support_check": {
+    "version": 1,
+    "sha256": "9c1089b825e024d363b79d99b0d6f3945a29f6f0c2507362b4dbb159f131c568"
+  },
   "claim_extraction": {
     "version": 3,
     "sha256": "d3f048017207d6c7f7c4be7196315a0c0c2644b02abe47ee49e6a9175b0fe971"

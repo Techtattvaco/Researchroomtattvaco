@@ -455,8 +455,19 @@ export type ResearchBrief = {
   research_session_id: number;
   run_id: number | null;
   title: string;
-  sections: { heading: string; sentences: { text: string; citations: string[]; status: "cited" | "not_found" }[] }[];
+  sections: {
+    heading: string;
+    sentences: {
+      text: string;
+      citations: string[];
+      status: "cited" | "not_found";
+      support?: "supports" | "partially_supports" | "unchecked";
+      support_note?: string | null;
+    }[];
+  }[];
   quotes: Record<string, BriefQuote>;
   removed: number;
   created_at: string;
+  unsupported: { section: string; text: string; citations: string[]; assessment: "contradicts" | "insufficient"; reason: string }[];
+  support_check: "done" | "partial" | "unavailable" | "not_run";
 };

@@ -2,6 +2,17 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Support check for research briefs
+
+### Added
+- **Support check:** after a Deep research brief is written, every cited sentence is judged against the exact quotes it cites (prompt `brief_support_check` v1, same verdicts as the evidence support check).
+  - Sentences the quotes don't support (contradicted, or saying more than the quotes) are **removed** from the brief and listed under "Removed by the support check" with the reason.
+  - Partly supported sentences stay, labelled "partly supported" with the reason.
+  - If the check can't run, sentences are marked "not checked" and the brief says so.
+  - The run timeline records what the check did.
+- **Live check** on the sentences of an earlier live brief: it removed the sentence that turned a sourcebook's study question into a finding, labelled 4 overreaching sentences as partly supported (each with an accurate reason), and confirmed 3.
+- No migration: the results are stored with the brief.
+
 ## [Unreleased] — Deep research
 
 ### Added
