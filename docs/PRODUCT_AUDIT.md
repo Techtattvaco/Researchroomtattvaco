@@ -1064,12 +1064,12 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 | Gate | Status | Evidence |
 |---|---|---|
-| AP-1 architecture | **Not approved** | §C9.1 says "Awaiting approval"; no approval recorded anywhere in the repository |
-| AP-2 P0 build | **Not authorised** | §C9.1 says "Awaiting authorisation" |
-| D-01, D-28, D-32 | **Not decided** | Each has a recommendation only (§C9.2) |
+| AP-1 architecture | **Approved 2026-12-04** | Product owner, in the engineering session; recorded in §C9.1 |
+| AP-2 P0 build | **Authorised 2026-12-04** | As above |
+| D-01, D-28, D-32 | **Decided 2026-12-04: recommendations accepted** | Recorded in §C9.2 |
 | U-03, U-07, U-08, U-10 | **Not cleared** | Each needs dashboard or database access the engineering session doesn't have (§C9.3) |
 
-**No P0 code has been written.** This plan becomes actionable when the product owner records AP-1 and AP-2 (for example, as a dated line in §C9.1 or a comment on the pull request). Tasks marked **needs D-xx** stay blocked until that decision is recorded, even after AP-2.
+P0 build is authorised. **Deployment** still waits for U-03, U-07, U-08 and U-10. (On the first check earlier the same day, none of the gates was recorded and no code was written.)
 
 **How every task is delivered:**
 - **Branch and review:** one branch and pull request per task (or per small group), never merged by its author.
@@ -1118,7 +1118,7 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 | # | Item | Approver | Status |
 |---|---|---|---|
-| AP-1 | Part C version 3.3 as the implementation blueprint | Product owner; founders' review | Awaiting approval |
+| AP-1 | Part C version 3.3 as the implementation blueprint | Product owner; founders' review | **Approved by the product owner, 2026-12-04** |
 | AP-3 | Source fields (§C4.1a), rules R1–R7, evidence grade (§C4.4) | Product owner, with domain expert review | Awaiting approval |
 | AP-4 | Entity identity and visibility rules (§C3.3, §C3.6) | Product owner | Awaiting approval |
 | AP-5 | Evaluation process, expert hours, evaluation token budget (§C6) | Product owner; founders (budget) | Awaiting approval |
@@ -1131,7 +1131,7 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 | # | Item | Approver | Status |
 |---|---|---|---|
-| AP-2 | Start P0 (scope in §C8, estimate provisional) | Product owner | Awaiting authorisation. Valid only once D-01, D-28 and D-32 are decided. The operational blockers in (D) must be cleared before the related P0 items are **deployed** (code can be built and tested meanwhile) |
+| AP-2 | Start P0 (scope in §C8, estimate provisional) | Product owner | **Authorised by the product owner, 2026-12-04**, with D-01, D-28 and D-32 decided the same day. The operational blockers in (D) must be cleared before the related P0 items are **deployed** (code can be built and tested meanwhile) |
 
 **(C) Owner decisions:** listed in §C9.2, each with an owner role and the phase that needs it. Decisions needed for P0: **D-01, D-28, D-32**.
 
@@ -1145,11 +1145,11 @@ Owner roles:
 - **PO+X:** product owner with the domain expert panel.
 - **PO+E:** product owner with engineering.
 
-Every decision below is open except D-06, which is settled and kept for reference.
+Every decision below is open except D-06 (settled) and D-01, D-28 and D-32 (decided 2026-12-04).
 
 | ID | Decision | Recommendation | Needed by |
 |---|---|---|---|
-| D-01 (PO) | Deep research source acceptance | Pause at the shortlist checkpoint, with "approve all" | P0 |
+| D-01 (PO) | Deep research source acceptance | Pause at the shortlist checkpoint, with "approve all". **Decided 2026-12-04: accepted** | P0 |
 | D-02 (PO) | Idea Lab inputs | Verified plus labelled disputed; update `CLAUDE.md` | P3 |
 | D-03 (F) | Paid web search | Only after tiers and resolver exist (P2), capped, tier_3 only | P2 |
 | D-04 (PO) | Team email for Crossref and Unpaywall | Yes, a shared team address | P2 |
@@ -1176,11 +1176,11 @@ Every decision below is open except D-06, which is settled and kept for referenc
 | D-25 (PO+X) | First states for regional sources | Three states from current projects | P3 |
 | D-26 (PO+E) | Database role for the API | **Keep the owner connection now**, with all enforcement in services. Revisit a non-owner role with row policies together with D-05 (needs per-request identity in the connection, which is a larger change) | P3 |
 | D-27 (PO) | Show that hidden records exist? | **No**: no counts or hints, to avoid inference | P1 |
-| D-28 (PO) | P0 rate limits and budget share | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; `AI_USER_DAILY_SHARE` 0.40 and `AI_SHARED_RESERVE` 0.25, with owner overrides (§C8.2). Adjust from usage data | P0 |
+| D-28 (PO) | P0 rate limits and budget share | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; `AI_USER_DAILY_SHARE` 0.40 and `AI_SHARED_RESERVE` 0.25, with owner overrides (§C8.2). Adjust from usage data. **Decided 2026-12-04: accepted** | P0 |
 | D-30 (PO+X) | Rank of project sources | **Rank 2, with tier_2**: eligible support, never "tier_1 present" | P2 |
 | D-31 (PO) | Evidence grade per viewer | **Yes**: computed on the evidence the viewer can see, so grades never leak hidden evidence | P2 |
 | D-29 (PO) | Waiting runs | Flag stale after 14 days; never auto-close; a person can close | P1 |
-| D-32 (PO+E) | Budget reservations in P0 | **Build them in P0** (§C8.2). Defer only under the stated conditions, with a documented overshoot bound | P0 |
+| D-32 (PO+E) | Budget reservations in P0 | **Build them in P0** (§C8.2). Defer only under the stated conditions, with a documented overshoot bound. **Decided 2026-12-04: build in P0** | P0 |
 
 ### C9.3 Operational blockers
 

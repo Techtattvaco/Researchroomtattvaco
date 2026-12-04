@@ -176,7 +176,7 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 
 ## Product audit and alignment review (2026-12-04)
 
-Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting sign-off** (`PRODUCT_AUDIT.md` §C9.1: architecture approvals AP-1 and AP-3 to AP-9; P0 build authorisation AP-2); nothing below has started.
+Full review: `docs/PRODUCT_AUDIT.md`. Sign-off (`PRODUCT_AUDIT.md` §C9.1): AP-1 approved and AP-2 (P0 build) authorised on 2026-12-04. AP-3 to AP-9 are still awaiting approval.
 - **Part C (version 3.3, current proposal):** architecture, stage contracts, data model, governance rules, evaluation, migrations, roadmap, blockers and readiness verdict.
 - **Part A:** vision alignment, research method and India-first sources.
 - **Part B:** verified code findings.
@@ -199,7 +199,7 @@ Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting sign-off** (`PRO
 | P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |
 | P4 | Video Intelligence, media evidence, film, music and newspaper sources, rights and clearance, Cultural Intelligence v2 | P4 | Not started | Video quotes verified by timestamp |
 
-**P0 execution plan:** tasks T1–T16 in `PRODUCT_AUDIT.md` §C8.3. Gate check on 2026-12-04: AP-1 not approved, AP-2 not authorised, D-01, D-28 and D-32 not decided, and U-03, U-07, U-08 and U-10 not cleared, so **no P0 code has been written**.
+**P0 execution plan:** tasks T1–T16 in `PRODUCT_AUDIT.md` §C8.3. On 2026-12-04 the product owner approved AP-1, authorised AP-2 and accepted the recommendations for D-01, D-28 and D-32. U-03, U-07, U-08 and U-10 are not cleared, so nothing may be **deployed** yet.
 
 Open decisions: D-01 to D-32 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has an owner role and a recommendation in `PRODUCT_AUDIT.md` §C9.2. P0 build needs D-01, D-28 and D-32 decided; P0 **deployment** also needs blockers U-03 (Render settings), U-07 (database role), U-08 (backups) and U-10 (restore rehearsal) cleared, each with a required action in §C9.3. The P0 estimate is provisional.
 
