@@ -16,13 +16,13 @@ from contextlib import asynccontextmanager
 import threading
 import time
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agents import deep_research, runtime
 from agents.scout import run_scout, start_research
@@ -71,8 +71,18 @@ def _is_stale(view: runtime.RunView) -> bool:
     return last < datetime.now(timezone.utc) - runtime.STALE_AFTER
 
 
+_JSON = TypeAdapter(Any)
+
+
+def _json(data) -> Any:
+    """JSON-ready data, encoded exactly as FastAPI encodes responses (Pydantic), so a stream
+    and the matching GET agree. ``jsonable_encoder`` wrote UTC times as ``+00:00`` where
+    responses write ``Z``, which showed only on PostgreSQL (SQLite times carry no zone)."""
+    return _JSON.dump_python(data, mode="json")
+
+
 def _sse(event: str, data) -> str:
-    return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data))}\n\n"
+    return f"event: {event}\ndata: {json.dumps(_json(data))}\n\n"
 
 
 @asynccontextmanager
@@ -346,7 +356,7 @@ def _register_routes(app: FastAPI) -> None:
                     if step.seq > sent_seq:
                         sent_seq = step.seq
                         yield _sse("step", step)
-                run_part = {k: v for k, v in jsonable_encoder(view).items() if k != "steps"}
+                run_part = {k: v for k, v in _json(view).items() if k != "steps"}
                 if run_part != last_run:
                     last_run = run_part
                     yield _sse("run", run_part)

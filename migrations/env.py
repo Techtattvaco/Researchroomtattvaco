@@ -25,9 +25,12 @@ if not config.get_main_option("sqlalchemy.url"):
 target_metadata = Base.metadata
 
 
+POSTGRES_ONLY_INDEXES = {"ix_embeddings_vector"}  # HNSW index, migration 0015
+
+
 def include_object(obj, name, type_, reflected, compare_to):
-    """Ignore PostgreSQL-only trigram indexes created by migration 0009."""
-    return not (type_ == "index" and name and name.startswith("ix_trgm_"))
+    """Ignore PostgreSQL-only indexes created with raw SQL: trigram (0009) and vector (0015)."""
+    return not (type_ == "index" and name and (name.startswith("ix_trgm_") or name in POSTGRES_ONLY_INDEXES))
 
 
 def _is_sqlite(url: str) -> bool:

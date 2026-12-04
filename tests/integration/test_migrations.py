@@ -18,8 +18,11 @@ EXPECTED_TABLES = {
 }
 
 
+POSTGRES_ONLY_INDEXES = {"ix_embeddings_vector"}  # mirrors migrations/env.py
+
+
 def _include_object(obj, name, type_, reflected, compare_to):
-    return not (type_ == "index" and name and name.startswith("ix_trgm_"))
+    return not (type_ == "index" and name and (name.startswith("ix_trgm_") or name in POSTGRES_ONLY_INDEXES))
 
 
 def test_upgrade_creates_all_tables(migrated_db):
