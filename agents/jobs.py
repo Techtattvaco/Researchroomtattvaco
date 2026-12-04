@@ -20,6 +20,22 @@ How a job runs:
 
 During a Render deploy the old and new processes overlap for a moment. The old one keeps
 heartbeating the jobs it is running, so the new one does not take them.
+
+**Leases and fencing (P0 T7, SR-14; ``PRODUCT_AUDIT.md`` §C2.3).** Every claim gets a new
+``lease_token`` and a ``lease_expires_at`` (``LEASE`` ahead), which the heartbeat renews. Each
+claim is recorded in ``job_attempts``. Every transaction a job makes on its own row or run (its
+finish, failing its run, the agent runtime's timeline steps and run status) goes through
+``fenced_session``: it first re-checks, inside the transaction and holding the row, that the
+token still matches and at least ``FENCE_MARGIN`` of the lease is left, and transactions are
+capped at ``TXN_LIMIT_SECONDS``. So a lease can't expire during a transaction that passed the
+check, and recovery (which locks the row) waits until it commits. A worker that has lost its
+lease gets ``LeaseLost`` and stops without writing. The agent runtime also calls
+``ensure_lease`` before every model call, so it stops early when renewals have been failing.
+
+Known limit until P1's resumable pipeline steps: services called by an agent's tools (for
+example creating a proposal) open their own transactions, which aren't fenced; a tool call in
+progress when the lease is lost can still commit its proposal. A proposal changes nothing until
+a person approves it.
 """
 
 from __future__ import annotations
@@ -29,12 +45,14 @@ import socket
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from config import get_settings
@@ -43,7 +61,7 @@ from core.database import session_scope
 from core.enums import AgentRunStatus, AgentStepKind, JobStatus
 from core.exceptions import ResearchRoomError
 from core.logging_config import get_logger
-from core.models import AgentRun, AgentStep, Job, User
+from core.models import AgentRun, AgentStep, Job, JobAttempt, User
 
 log = get_logger("jobs")
 
@@ -51,6 +69,80 @@ HEARTBEAT_SECONDS = 15
 ORPHAN_AFTER = timedelta(seconds=75)  # five missed heartbeats
 POLL_SECONDS = 5.0
 CUT_OFF_MESSAGE = "Cut off by a server restart before it finished. Start it again."
+LEASE = ORPHAN_AFTER                      # a lease lasts five heartbeats unless renewed
+FENCE_MARGIN = timedelta(seconds=15)      # a fenced transaction needs at least this much lease left
+TXN_LIMIT_SECONDS = 10                    # ... and may last at most this long (less than the margin)
+EARLY_STOP = timedelta(seconds=30)        # the runtime stops before a model call with less left
+
+
+class LeaseLost(Exception):
+    """This worker no longer holds the job's lease: stop at once and write nothing more."""
+
+
+@dataclass(frozen=True)
+class _Lease:
+    job_id: int
+    token: str
+
+
+_current_lease: ContextVar[_Lease | None] = ContextVar("job_lease", default=None)
+
+
+@contextmanager
+def fenced_session(job_id: int, token: str) -> Iterator:
+    """A transaction that commits only while ``token`` holds the job's lease (§C2.3).
+
+    The check is a conditional update of the job row, so it also takes the row's lock until
+    commit: renewal and recovery (both update the row) wait. Raises ``LeaseLost`` (nothing
+    written) when the lease is gone or has less than ``FENCE_MARGIN`` left."""
+    with session_scope() as s:
+        dialect = s.get_bind().dialect
+        if dialect.name == "postgresql":
+            s.execute(text(f"SET LOCAL statement_timeout = '{TXN_LIMIT_SECONDS}s'"))
+            if (dialect.server_version_info or (0,)) >= (17,):
+                s.execute(text(f"SET LOCAL transaction_timeout = '{TXN_LIMIT_SECONDS}s'"))
+            else:
+                s.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = '{TXN_LIMIT_SECONDS}s'"))
+        held = s.execute(update(Job).where(Job.id == job_id, Job.lease_token == token,
+                                           Job.lease_expires_at > _now() + FENCE_MARGIN)
+                         .values(lease_token=Job.lease_token)).rowcount
+        if held != 1:
+            raise LeaseLost(f"job {job_id}: lease lost or about to expire")
+        yield s
+
+
+@contextmanager
+def job_session() -> Iterator:
+    """``fenced_session`` for the job this thread is running, or a plain transaction outside a
+    job (a run started in the foreground, tests)."""
+    lease = _current_lease.get()
+    if lease is None:
+        with session_scope() as s:
+            yield s
+    else:
+        with fenced_session(lease.job_id, lease.token) as s:
+            yield s
+
+
+def ensure_lease() -> None:
+    """Raise ``LeaseLost`` if the job this thread runs has lost its lease, or has less than
+    ``EARLY_STOP`` left (renewals failing). Call before slow work such as a model call."""
+    lease = _current_lease.get()
+    if lease is None:
+        return
+    d = _dispatcher
+    if d is not None and lease.job_id in d._lost:
+        raise LeaseLost(f"job {lease.job_id}: lease renewal failed")
+    with session_scope() as s:
+        expires = s.scalar(select(Job.lease_expires_at).where(Job.id == lease.job_id, Job.lease_token == lease.token))
+    if expires is None or _aware(expires) - _now() < EARLY_STOP:
+        raise LeaseLost(f"job {lease.job_id}: lease lost or about to expire")
+
+
+def _end_attempt(s, job_id: int, token: str, outcome: str, error: str | None = None) -> None:
+    s.execute(update(JobAttempt).where(JobAttempt.job_id == job_id, JobAttempt.lease_token == token,
+                                       JobAttempt.outcome == "running")
+              .values(outcome=outcome, error=error, finished_at=_now()))
 
 
 @dataclass(frozen=True)
@@ -183,6 +275,8 @@ class Dispatcher:
         self.token = f"{socket.gethostname()[:30]}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.concurrency = concurrency or get_settings().worker_concurrency
         self._active: dict[int, threading.Thread] = {}
+        self._leases: dict[int, str] = {}   # job id → this worker's lease token
+        self._lost: set[int] = set()        # jobs whose lease renewal failed
         self._lock = threading.Lock()
         self._poller: threading.Thread | None = None
         self._stop = threading.Event()
@@ -194,8 +288,10 @@ class Dispatcher:
         with self._lock:
             if len(self._active) >= self.concurrency or job_id in self._active:
                 return False
-            if not self._claim(job_id):
+            token = self._claim(job_id)
+            if token is None:
                 return False
+            self._leases[job_id] = token
             with session_scope() as s:
                 run_id = s.scalar(select(Job.run_id).where(Job.id == job_id))
             thread = threading.Thread(target=self._run, args=(job_id,), daemon=True,
@@ -204,16 +300,26 @@ class Dispatcher:
         thread.start()
         return True
 
-    def _claim(self, job_id: int) -> bool:
-        now = _now()
+    def _claim(self, job_id: int) -> str | None:
+        """Take a queued job: a conditional update, so only one worker wins. Returns the new
+        lease token, or None if someone else took it (or it isn't due)."""
+        now, token = _now(), uuid.uuid4().hex
         with session_scope() as s:
             result = s.execute(update(Job).where(Job.id == job_id, Job.status == JobStatus.QUEUED.value,
                                                  Job.run_after <= now)
                                .values(status=JobStatus.RUNNING.value, locked_by=self.token, started_at=now,
-                                       heartbeat_at=now, attempts=Job.attempts + 1, error=None))
-            return result.rowcount == 1
+                                       heartbeat_at=now, attempts=Job.attempts + 1, error=None,
+                                       lease_token=token, lease_expires_at=now + LEASE))
+            if result.rowcount != 1:
+                return None
+            attempt = s.scalar(select(Job.attempts).where(Job.id == job_id))
+            s.add(JobAttempt(job_id=job_id, attempt=attempt, lease_token=token, worker=self.token, started_at=now))
+        return token
 
     def _run(self, job_id: int) -> None:
+        with self._lock:
+            token = self._leases[job_id]
+        lease_ctx = _current_lease.set(_Lease(job_id, token))
         try:
             with session_scope() as s:
                 job = s.get(Job, job_id)
@@ -227,26 +333,43 @@ class Dispatcher:
             actor = _resolve_actor(snapshot)
             with acting_as(actor):
                 fn(JobContext(job_id, kind, run_id, params, _llm_overrides.get(job_id)))
-            self._finish(job_id, JobStatus.SUCCEEDED)
+            self._finish(job_id, token, JobStatus.SUCCEEDED)
+        except LeaseLost:
+            self._lease_lost(job_id, token)
         except Exception as exc:  # a handler's failure is recorded, never left "running"
             safe = isinstance(exc, ResearchRoomError) and getattr(exc, "user_message", None)
             if not safe:
                 log.exception("job %s crashed", job_id)
-            self._finish(job_id, JobStatus.FAILED, safe or None)
+            self._finish(job_id, token, JobStatus.FAILED, safe or None)
         finally:
+            _current_lease.reset(lease_ctx)
             _llm_overrides.pop(job_id, None)
             with self._lock:
                 self._active.pop(job_id, None)
+                self._leases.pop(job_id, None)
+                self._lost.discard(job_id)
             self._start_waiting()  # keep the queue moving even without the poller
 
-    def _finish(self, job_id: int, status: JobStatus, error: str | None = None) -> None:
+    def _finish(self, job_id: int, token: str, status: JobStatus, error: str | None = None) -> None:
+        """Record how the job ended, only while this worker still holds its lease (fenced)."""
+        try:
+            with fenced_session(job_id, token) as s:
+                job = s.get(Job, job_id)
+                job.status, job.finished_at, job.locked_by = status.value, _now(), None
+                job.lease_token = job.lease_expires_at = None
+                job.error = (error or "The job hit an internal error.") if status == JobStatus.FAILED else None
+                _end_attempt(s, job_id, token, status.value, job.error)
+                if status == JobStatus.FAILED and job.run_id is not None:  # a run's own failures are recorded by the run
+                    fail_run_in(s, job.run_id, error or "The agent could not start.")
+        except LeaseLost:
+            self._lease_lost(job_id, token)
+
+    def _lease_lost(self, job_id: int, token: str) -> None:
+        """The lease went to recovery or another worker: write nothing to the job or its run.
+        Only this attempt's own history row is closed."""
+        log.warning("job %s: lease lost; stopped without writing its result", job_id)
         with session_scope() as s:
-            job = s.get(Job, job_id)
-            job.status, job.finished_at, job.locked_by = status.value, _now(), None
-            job.error = (error or "The job hit an internal error.") if status == JobStatus.FAILED else None
-            run_id = job.run_id
-        if status == JobStatus.FAILED and run_id is not None:  # a run's own failures are recorded by the run
-            fail_run(run_id, error or "The agent could not start.")
+            _end_attempt(s, job_id, token, "lost", "The worker lost its lease and stopped.")
 
     def _start_waiting(self) -> int:
         """Claim queued jobs that are due, up to the free slots. Returns how many started."""
@@ -273,39 +396,54 @@ class Dispatcher:
     # Heartbeats and recovery
 
     def heartbeat(self) -> None:
+        """Renew the lease of every job this worker runs. A lease that can't be renewed (taken
+        or already expired) is lost: the job stops at its next check."""
         with self._lock:
-            ids = list(self._active)
-        if ids:
+            leases = dict(self._leases)
+        for job_id, token in leases.items():
+            now = _now()
             with session_scope() as s:
-                s.execute(update(Job).where(Job.id.in_(ids), Job.locked_by == self.token)
-                          .values(heartbeat_at=_now()))
+                renewed = s.execute(update(Job).where(Job.id == job_id, Job.lease_token == token,
+                                                      Job.lease_expires_at > now)
+                                    .values(heartbeat_at=now, lease_expires_at=now + LEASE)).rowcount
+            if renewed != 1:
+                with self._lock:
+                    self._lost.add(job_id)
+                log.warning("job %s: lease could not be renewed; it will stop", job_id)
 
-    def recover_orphans(self) -> int:
-        """Running jobs whose heartbeat stopped were cut off: queue again if their agent never
-        started, otherwise fail them (and their run) with a plain message."""
-        cutoff = _now() - ORPHAN_AFTER
-        with self._lock:
-            mine = set(self._active)
-        recovered = 0
+    def recover_orphans(self, now: datetime | None = None) -> int:
+        """Running jobs whose lease expired were cut off: queue again if their agent never
+        started, otherwise fail them (and their run) with a plain message.
+
+        Each job is locked and re-checked before it changes (``FOR UPDATE`` on PostgreSQL), so
+        recovery waits for a fenced transaction in progress and skips a lease renewed meanwhile.
+        A job claimed by an older process (no lease yet) is judged by its heartbeat."""
+        now = now or _now()
+        expired = and_(Job.status == JobStatus.RUNNING.value,
+                       or_(Job.lease_expires_at < now,
+                           and_(Job.lease_expires_at.is_(None), Job.heartbeat_at < now - ORPHAN_AFTER)))
         with session_scope() as s:
-            stale = list(s.scalars(select(Job).where(Job.status == JobStatus.RUNNING.value,
-                                                     Job.heartbeat_at < cutoff)))
-            for job in stale:
-                if job.id in mine:
+            ids = list(s.scalars(select(Job.id).where(expired)))
+        recovered = 0
+        for job_id in ids:
+            with session_scope() as s:
+                job = s.execute(select(Job).where(Job.id == job_id, expired).with_for_update()).scalar_one_or_none()
+                if job is None:  # renewed or finished while we waited
                     continue
+                if job.lease_token:
+                    _end_attempt(s, job.id, job.lease_token, "cut_off", "Its lease expired.")
                 run = s.get(AgentRun, job.run_id) if job.run_id else None
                 never_started = run is None or run.status == AgentRunStatus.QUEUED.value
+                job.locked_by, job.lease_token, job.lease_expires_at = None, None, None
                 if never_started and job.attempts < job.max_attempts:
-                    job.status, job.locked_by, job.heartbeat_at = JobStatus.QUEUED.value, None, None
+                    job.status, job.heartbeat_at = JobStatus.QUEUED.value, None
                     log.warning("job %s was cut off before starting; queued again", job.id)
                 else:
-                    job.status, job.locked_by, job.finished_at = JobStatus.FAILED.value, None, _now()
-                    job.error = CUT_OFF_MESSAGE
+                    job.status, job.finished_at, job.error = JobStatus.FAILED.value, _now(), CUT_OFF_MESSAGE
                     log.warning("job %s was cut off part-way; marked failed", job.id)
-                recovered += 1
-            failed_runs = [j.run_id for j in stale if j.status == JobStatus.FAILED.value and j.run_id]
-        for run_id in failed_runs:
-            fail_run(run_id, CUT_OFF_MESSAGE)
+                    if job.run_id:
+                        fail_run_in(s, job.run_id, CUT_OFF_MESSAGE)
+            recovered += 1
         return recovered
 
     def poll_once(self) -> int:
@@ -418,16 +556,21 @@ class _Message(ResearchRoomError):
 
 def fail_run(run_id: int, message: str) -> None:
     """Mark an agent run failed (if it hasn't ended) and note why on its timeline."""
+    with session_scope() as s:
+        fail_run_in(s, run_id, message)
+
+
+def fail_run_in(s, run_id: int, message: str) -> None:
+    """``fail_run`` inside the caller's (usually fenced) transaction."""
     from sqlalchemy import func
 
-    with session_scope() as s:
-        run = s.get(AgentRun, run_id)
-        if run is None or run.status not in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value,
-                                             AgentRunStatus.STOP_REQUESTED.value):
-            return
-        seq = (s.scalar(select(func.max(AgentStep.seq)).where(AgentStep.run_id == run_id)) or 0) + 1
-        s.add(AgentStep(run_id=run_id, seq=seq, kind=AgentStepKind.ERROR.value, data={"message": message}))
-        run.status, run.error, run.finished_at = AgentRunStatus.FAILED.value, message, _now()
+    run = s.get(AgentRun, run_id)
+    if run is None or run.status not in (AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value,
+                                         AgentRunStatus.STOP_REQUESTED.value):
+        return
+    seq = (s.scalar(select(func.max(AgentStep.seq)).where(AgentStep.run_id == run_id)) or 0) + 1
+    s.add(AgentStep(run_id=run_id, seq=seq, kind=AgentStepKind.ERROR.value, data={"message": message}))
+    run.status, run.error, run.finished_at = AgentRunStatus.FAILED.value, message, _now()
 
 
 def user_error(message: str) -> ResearchRoomError:

@@ -209,10 +209,16 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
     """Run the agent loop to completion. Must be called as the person who created the run.
 
     ``scratch`` seeds the run's private memory (visible to its tools only).
+
+    Inside a background job, the run's own writes (status, timeline) are fenced by the job's
+    lease, and the lease is checked before every model call: a worker that lost its lease stops
+    without writing anything more (``jobs.LeaseLost`` propagates to the job runner).
     """
+    from agents import jobs
+
     llm = llm or LLMService()
     actor = current_actor()
-    with session_scope() as s:
+    with jobs.job_session() as s:
         run = s.get(AgentRun, run_id)
         if run is None:
             raise ResearchRoomError(f"Agent run {run_id} not found")
@@ -241,14 +247,14 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
     def record(kind: AgentStepKind, *, tool: str | None = None, data: dict | None = None, **extra) -> None:
         nonlocal seq
         seq += 1
-        with session_scope() as s:
+        with jobs.job_session() as s:
             s.add(AgentStep(run_id=run_id, seq=seq, kind=kind.value, tool_name=tool, data=data or {}, **extra))
             r = s.get(AgentRun, run_id)
             r.steps_used, r.tokens_used, r.cost_usd = steps, tokens, cost
 
     def finish(status: AgentRunStatus, *, summary: str | None = None, report: dict | None = None,
                error: str | None = None) -> RunResult:
-        with session_scope() as s:
+        with jobs.job_session() as s:
             r = s.get(AgentRun, run_id)
             r.status, r.summary, r.error, r.finished_at = status.value, summary, error, _now()
             r.steps_used, r.tokens_used, r.cost_usd = steps, tokens, cost
@@ -257,6 +263,7 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
 
     try:
         while True:
+            jobs.ensure_lease()
             if _stop_requested(run_id):
                 record(AgentStepKind.NOTE, data={"message": "Stopped by a person."})
                 return finish(AgentRunStatus.STOPPED, error="Stopped by a person before finishing.")
@@ -325,6 +332,8 @@ def execute_run(agent: AgentDefinition, run_id: int, *, variables: dict[str, str
                 _return(items, call.call_id, result)
                 record(AgentStepKind.TOOL_CALL, tool=call.name,
                        data={"arguments": _safe_json(call.arguments), "result": _clip(result, MAX_RECORDED_CHARS)})
+    except jobs.LeaseLost:
+        raise  # another worker or recovery owns the job now: write nothing more
     except RunLimitError as exc:
         record(AgentStepKind.ERROR, data={"message": str(exc)})
         return finish(AgentRunStatus.FAILED, error=str(exc))

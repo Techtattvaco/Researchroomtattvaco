@@ -802,6 +802,28 @@ class Job(TimestampMixin, Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
+    # The current claim's lease (P0 T7, SR-14): a new token on every claim, renewed by the
+    # heartbeat. Every write a job makes first checks it still holds an unexpired lease.
+    lease_token: Mapped[str | None] = mapped_column(String(64))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobAttempt(Base):
+    """One claim of a job by a worker, and how it ended (running, succeeded, failed, lost: the
+    worker lost its lease and stopped without writing, cut_off: recovered after expiry)."""
+
+    __tablename__ = "job_attempts"
+    __table_args__ = (UniqueConstraint("job_id", "attempt"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(fk("jobs.id", "CASCADE"), index=True)
+    attempt: Mapped[int] = mapped_column(Integer)
+    lease_token: Mapped[str] = mapped_column(String(64))
+    worker: Mapped[str | None] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(16), default="running")
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # --- Search by meaning (AI-native Phase 6) ------------------------------------------------------

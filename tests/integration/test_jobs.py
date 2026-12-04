@@ -96,8 +96,8 @@ def test_dedupe_key_gives_one_job():
 def test_two_workers_never_claim_the_same_job():
     job_id = jobs.enqueue("test:record", params={}, start_now=False)
     other = jobs.Dispatcher()
-    assert other._claim(job_id) is True
-    assert jobs.dispatcher()._claim(job_id) is False
+    assert other._claim(job_id)  # the new lease token
+    assert jobs.dispatcher()._claim(job_id) is None
 
 
 def test_role_is_reread_and_deactivated_people_jobs_dont_run():
