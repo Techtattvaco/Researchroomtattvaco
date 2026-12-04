@@ -25,6 +25,11 @@ from tests.fixtures.openalex import work
     ("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload", "eyJhbGciOiJIUzI1NiJ9"),
     ("postgresql+psycopg://rr:hunter2secret@db:5432/rr", "hunter2secret"),
     ("GET /works?api_key=abc123def456&search=x", "abc123def456"),
+    # SR-01: key formats the original patterns missed
+    ("google key AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUv rejected", "SyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUv"),
+    ("POST https://x.googleapis.com/v1/models?key=SECRETVALUE123", "SECRETVALUE123"),
+    ("supabase sb_secret_abcDEF1234567890xyz failed", "abcDEF1234567890xyz"),
+    ("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk", "dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
 ])
 def test_redact_masks_secrets(raw, secret):
     assert secret not in redact(raw)
@@ -40,6 +45,38 @@ def test_filter_redacts_args_and_tracebacks():
     RedactingFilter().filter(record)
     text = record.getMessage()
     assert "abcdefghijklmnopq" not in text and "pw12345" not in text and "RuntimeError" in text
+
+
+def test_ordinary_text_is_left_alone():
+    text = "job 12 dedupe_key=deep:7 finished; token count 900; Calicut in AIzawl district"
+    assert redact(text) == text
+
+
+def test_app_startup_installs_redaction_on_app_root_and_library_loggers(monkeypatch):
+    """SR-01: the filter was defined but never installed. Startup installs it, and library
+    loggers (here httpx, through the root handler) are masked too."""
+    import io
+
+    from api.main import create_app
+    from core import logging_config
+
+    monkeypatch.setattr(logging_config, "_CONFIGURED", False)
+    app_logger = logging.getLogger("research_room")
+    saved = list(app_logger.handlers), app_logger.propagate
+    stream = io.StringIO()
+    root_handler = logging.StreamHandler(stream)
+    logging.getLogger().addHandler(root_handler)
+    try:
+        create_app()
+        assert any(isinstance(f, RedactingFilter) for h in app_logger.handlers for f in h.filters)
+        assert any(isinstance(f, RedactingFilter) for f in root_handler.filters)
+        logging.getLogger("httpx").warning("HTTP request: GET https://api.example/v1?key=AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUv")
+        assert "AIzaSy" not in stream.getvalue() and "key=***" in stream.getvalue()
+    finally:
+        logging.getLogger().removeHandler(root_handler)
+        for h in app_logger.handlers[len(saved[0]):]:
+            app_logger.removeHandler(h)
+        app_logger.propagate = saved[1]
 
 
 def test_json_formatter():

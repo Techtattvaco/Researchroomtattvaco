@@ -47,7 +47,7 @@ from core.exceptions import (
     ResearchRoomError,
 )
 from schemas.research import ResearchInput
-from core.logging_config import get_logger
+from core.logging_config import configure_logging, get_logger
 from services import brief_service, copilot_service, fulltext_service, llm_service, proposal_service, research_service, source_service, user_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
@@ -103,6 +103,7 @@ async def _lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)  # secret masking and JSON logs (SR-01)
     # Interactive docs are for development; production doesn't advertise its endpoints.
     docs = settings.app_env != "production"
     app = FastAPI(title="Research Room API", version=API_VERSION, lifespan=_lifespan,

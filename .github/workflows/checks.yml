@@ -65,6 +65,12 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.lock
       - run: pip install -r requirements.lock
+      - name: PostgreSQL 17 client tools (the backup tests run pg_dump, which must match the server)
+        run: |
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          pg_dump --version
       - name: Prepare the database like Supabase
         env:
           PGPASSWORD: rr
