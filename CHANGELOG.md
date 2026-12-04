@@ -2,6 +2,20 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — P0 batch 1 (trust fixes and Postgres CI)
+
+P0 build authorised on 2026-12-04 (`docs/PRODUCT_AUDIT.md` §C9.1). Tasks T1–T5 of the P0 plan (§C8.3). No migrations.
+
+### Fixed
+- **A verified claim no longer stays "supported" when contradicting evidence is linked** (CR-01). It goes back to pending review with its confidence cleared, and the change is recorded in the audit trail. The dossier and Idea Lab then treat it as unverified. This covers manual links, approved Analyst proposals and imported AI claims.
+- **"Not found…" sentences can no longer carry uncited facts** (CR-02). In the Copilot and the research brief, a gap sentence must only name what is missing: one short phrase with no numbers, commas or second statement. Anything else needs a citation or is removed. The Copilot and brief prompts describe the rule (copilot_answer v2, research_brief v2).
+- **AI claims need a real basis** (CR-03). The quoted basis must be at least 8 words, or a whole sentence of the excerpt, for Analyst proposals, "Suggest claims" and import. Contradiction bases only need to be exact quotes. The Analyst and claim-extraction prompts describe the rule (analyst_agent v2, claim_extraction v4).
+- **Secrets are masked in logs** (SR-01). Log redaction is now switched on at startup and covers library logs. It also recognises Google and Supabase keys, JWTs and `key=` values. `LOG_FORMAT=json` now works.
+- Live run streams wrote times as `+00:00` while the same data from the API used `Z`. They now match. This only showed on PostgreSQL.
+
+### Added
+- **CI runs the full test suite on PostgreSQL 17 with pgvector** (SR-04), alongside SQLite.
+
 ## [Unreleased] — Product audit
 
 ### Added
