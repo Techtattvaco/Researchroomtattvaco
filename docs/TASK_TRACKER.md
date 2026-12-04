@@ -186,14 +186,14 @@ Full review: `docs/PRODUCT_AUDIT.md`. Sign-off (`PRODUCT_AUDIT.md` §C9.1): AP-1
 | CR-01 | A contradicting link added to a supported claim returns it to review | P0 | Built on branch `p0-batch-1`; awaiting review (T3) | Test: claim no longer supported; dossier lists it outside "verified" |
 | CR-02 | "Not found…" sentences can't carry uncited facts (Copilot and brief) | P0 | Built on branch `p0-batch-1`; awaiting review (T4) | Bypass sentence removed in both; legitimate gap kept |
 | CR-03 | Minimum Analyst basis length; basis shown in review | P0 | Built on branch `p0-batch-1`; awaiting review (T5; the basis was already shown) | One-word basis refused |
-| CR-04 | AI claim import checked in the service, by stored suggestion | P0 | Not started | Forged payload refused |
+| CR-04 | AI claim import checked in the service, by stored suggestion | P0 | Built on branch `p0-batch-2`; awaiting review. Migration not applied to Supabase (T6, migration 0018) | Forged payload refused |
 | RA-06 | Deep research source acceptance per D-01 (disclose, or pause for approval) | P0 | Not started | No undisclosed automatic acceptance |
 | SR-01 | Logging set up (redaction, JSON) | P0 | Built on branch `p0-batch-1`; awaiting review (T2) | Secret in a log line is masked |
 | SR-02 | Row-level security on every table, by migration, checked by `ops.check` | P0 | Not started | Check passes on Supabase and a fresh database |
 | SR-03 | `FILE_STORAGE`, `SUPABASE_SECRET_KEY`, `API_CORS_ORIGINS` declared; production refuses local storage | P0 | Not started | Uploads survive a redeploy |
 | SR-04 | PostgreSQL test job in CI | P0 | Built on branch `p0-batch-1`; awaiting review (T1); first CI run pending | CI runs the suite on Postgres |
-| SR-14 | Every job transaction fenced by a locked lease check; attempt history | P0 | Not started | A stale worker can't overwrite a job; lease-loss tests (§C2.3) pass |
-| SR-07, SR-11, D-28, D-32 | Cost cap counts every provider; upload limit before parsing; per-person rate limits and budget share; budget reservations | P0 | Not started | Tests for each; concurrent budget tests (§C8.2) pass |
+| SR-14 | Every job transaction fenced by a locked lease check; attempt history | P0 | Built on branch `p0-batch-2`; awaiting review. Migration not applied to Supabase (T7, migration 0019). Tool-call writes by agents are fenced from P1 | A stale worker can't overwrite a job; lease-loss tests (§C2.3) pass |
+| SR-07, SR-11, D-28, D-32 | Cost cap counts every provider; upload limit before parsing; per-person rate limits and budget share; budget reservations | P0 | SR-11 built on branch `p0-batch-2` (T9), awaiting review; the rest not started | Tests for each; concurrent budget tests (§C8.2) pass |
 | P1 | Foundations: separate worker, fingerprints and resumable pipeline steps, model policy, gold set and baseline, source class and registry, entity model and resolver, pipeline stages S1–S9 | P1 | Not started | `PRODUCT_AUDIT.md` §C8: baseline recorded; fault-injection resume test passes |
 | P2 | Feasibility spikes, India-first sources wave 1, OCR, original-language evidence and translations, stages S10–S14 and S17, rules R2, R3, R5 | P2 | Not started | Benchmark P2 targets (§A6, §C6) |
 | P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |

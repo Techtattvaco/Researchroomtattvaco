@@ -2,6 +2,25 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — P0 batch 2 (AI claim import, job fencing, upload limit)
+
+Tasks T6, T7 and T9 of the P0 plan (`docs/PRODUCT_AUDIT.md` §C8.3). **Adds migrations 0018 and 0019 (additive).** Apply them to Supabase, after a verified backup, *before* this is merged and deployed: the API refuses a database that is behind the code.
+
+### Fixed
+- **AI-extracted claims can't be forged** (CR-04).
+  - "Suggest claims" now stores the model's suggestions on the server.
+  - Importing picks them by suggestion and position, so the claim text, basis and AI usage record come from storage, never from the browser.
+  - The basis is checked again on the server, and each suggestion can be imported only once, all in one transaction.
+  - A page from before this change gets a clear "out of date, reload" message.
+- **A background job that lost its lease can no longer overwrite the job or its run** (SR-14).
+  - Each claim of a job gets a lease, renewed by the heartbeat, and every claim is recorded in a new attempt history.
+  - The job's own writes check the lease inside the same transaction, holding the job row; this covers its result, failing its run, and the agent's timeline and status. Recovery waits for such a transaction to finish.
+  - Agents also check their lease before each model call, so a worker that lost its lease stops without writing anything more.
+- **Oversized requests are refused before they are read** (SR-11). A request over the upload limit is refused with a clear message, whether or not it states its size, before any of the file is parsed. Previously the whole file was read first.
+
+### Added
+- Tables `ai_claim_suggestions` and `job_attempts`; columns `jobs.lease_token` and `jobs.lease_expires_at`. Row-level security is enabled on both new tables on PostgreSQL.
+
 ## [Unreleased] — P0 batch 1 (trust fixes and Postgres CI)
 
 P0 build authorised on 2026-12-04 (`docs/PRODUCT_AUDIT.md` §C9.1). Tasks T1–T5 of the P0 plan (§C8.3). No migrations.

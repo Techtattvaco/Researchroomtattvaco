@@ -1104,6 +1104,11 @@ P0 build is authorised. **Deployment** still waits for U-03, U-07, U-08 and U-10
 | T15 | **Clean-up** (UX-07; CR-01 report; `CLAUDE.md`) | `web/src/app/research/[id]/copilot/copilot-chat.tsx:105` ("classic app"); read-only `ops` report listing claims that were supported while contradicted; `CLAUDE.md` refresh (its pyflakes command still names `app.py`, `app_pages` and `ui`, removed with Streamlit) | T3; none | Text removed; the report changes no data | Revert. Verify: web build; the report runs read-only |
 | T16 | **Backup and restore rehearsal** (U-08, U-10) | `ops/backup.py`, runbook in `docs/` | Owner access to Supabase; none | Restore one backup to a scratch database; `ops.check` passes on it | Operational task, no rollback. Evidence: dated record of the rehearsal |
 
+**Progress:**
+- **Batch 1 (`p0-batch-1`):** T1–T5 built.
+- **Batch 2 (`p0-batch-2`):** T6, T7 and T9 built. T7 covers in P0: the job's own row and run, the agent runtime's timeline and run status, and a lease check before every model call. Services called by an agent's tools still open their own transactions, so a tool call in progress when the lease is lost can still commit its proposal. Those writes, and resuming from stored steps (AC 7 (a) and (d)), come with P1's pipeline steps.
+- **Migrations 0018 and 0019 are not applied anywhere.** The API refuses a database that is behind the code, so batch 2 must not be merged until Supabase has been upgraded. That upgrade waits for U-08 and U-10 (a verified backup and a restore rehearsal).
+
 **What can start on AP-2 alone:** T1–T10, T14 (release 1) and T15. T11 and T12 also need D-28 (and T11 needs D-32); T13 needs D-01.
 
 **Baseline before any P0 change** (run 2026-12-04 on `b8d31f7` plus this plan; SQLite only): `pytest`: 525 passed, 1 skipped (needs `RR_TEST_POSTGRES_URL`), 16 deselected (live tests, not run). pyflakes on the existing paths: no findings. Postgres hasn't been run locally; that is T1.
