@@ -1,8 +1,8 @@
 # Research Room — Product Alignment Review and Codebase Audit
 
-**Version 3.2 · 2026-12-04 · for approval.** No application code, migrations, production settings or data were changed for this review.
+**Version 3.3 · 2026-12-04 · for sign-off.** No application code, migrations, production settings or data were changed for this review.
 
-- **Part C (version 3.2, the current proposal; change log in §C0):** final architecture, stage contracts, data and entity model, governance rules, integration map, evaluation spec, migration plan, roadmap and approval register.
+- **Part C (version 3.3, the current proposal; change log in §C0):** final architecture, stage contracts, data and entity model, governance rules, integration map, evaluation spec, migration plan, roadmap and approval register.
 - **Part A (version 2):** measures Research Room against the full intended product: an AI-powered **cultural intelligence, research discovery, evidence management, knowledge and cinematic story-development platform**.
 - **Part B (version 1):** the codebase audit. It holds the verified findings (file and line) that Parts A and C refer to by ID, for example `RA-01` or `CR-02`.
 
@@ -28,7 +28,7 @@
 
 ---
 
-# Part C — Final Architecture and Implementation Readiness (version 3.2, for approval)
+# Part C — Final Architecture and Implementation Readiness (version 3.3, for sign-off)
 
 **Scope:** an architecture and planning review only. No application code, migrations, production settings or data were changed. Every acceptance criterion below is a *proposed* test; none has been written or run.
 
@@ -39,6 +39,19 @@
 **Stack:** Next.js, FastAPI and Supabase (Postgres, Auth, Storage, pgvector) stay. The only infrastructure addition is a separate worker process running the same code (§C1.3, decision D-08). Its technical reason: retrieval, OCR, transcription and long runs can't run reliably inside a free-plan web process that sleeps (SR-12).
 
 ## C0. Change log
+
+### Version 3.3
+
+Micro-corrections and sign-off. Architecture, scope and roadmap unchanged.
+
+| # | Change | Sections |
+|---|---|---|
+| 1 | **Consent scope:** `consent_scope` is now a controlled field whose values are the six permissions, including `creative_use`. Each value is granted separately: consent to AI processing never implies creative use | §C4.6 |
+| 2 | **Publication fails closed:**<br>- `usage_scope` is now an ordered scale;<br>- explicit lists of rights values that allow publication and commercial use;<br>- **unknown rights deny both**.<br>Version 3.2 allowed publication with unknown rights, which failed open. | §C4.6 |
+| 3 | **Worker fencing inside the transaction:** each domain transaction first locks and re-checks the job's lease, so a lease can't be taken over while a side effect commits. Expiry and loss before, during and after a transaction are each defined | §C2.1, §C2.3 |
+| 4 | **Budget atomicity:** budget reservations under a database lock in P0 (recommended), with an explicit deferral condition (D-32). Overshoot without reservations is bounded and stated | §C8.2 |
+| 5 | **Acceptance tests** added for creative-use consent, unknown rights, lease loss during side effects and concurrent budget checks | §C4.6, §C2.3, §C8.2 |
+| 6 | **Approval register** split four ways: architecture approval, P0 authorisation, owner decisions (each with an owner role) and operational blockers (each with a required action) | §C9 |
 
 ### Version 3.2
 
@@ -172,7 +185,7 @@ The session page shows all three with the reasons when they're not met. S16 refu
   3. A retry after step 1 re-applies the stored output and never calls the model again.
 
   So a second delivery can't produce different, duplicate proposals.
-- **Fenced writes:** every write by a job (step status, outputs, applied records, run transitions, job completion) includes `WHERE lease_token = :mine`. Zero rows means the lease was lost, and the job stops at once without further writes (§C2.3).
+- **Fenced transactions:** every database transaction a job opens (step status, stored outputs, applied records, run transitions, job completion) **first** locks and re-checks its lease (protocol in §C2.3). Its domain writes commit only if the lease was valid and held for the whole transaction. A failed check rolls back and stops the job.
 - **Schemas:** inputs and outputs are Pydantic models in `schemas/pipeline.py`, versioned with the prompt that produces them.
 - **Validation failure:** one corrective retry with the error sent back to the model. A second failure marks the item `failed`, and the stage applies its *degrade rule*.
 - **Transient failure** (rate limit, timeout, 5xx): provider fallback (existing), then `failed_retryable` with backoff (30 s, 2 min, 10 min) via `jobs.run_after`, at most 3 attempts. Then `failed`, and the run continues if the degrade rule allows.
@@ -379,9 +392,39 @@ Legend: **In** = inputs, **Out** = outputs, **By** = responsible component, **De
 | Claim | Conditional update `WHERE status='queued' AND run_after <= now` (atomic) | Same, plus `lease_token` (new random value per claim) and `lease_expires_at = now + 75 s`. On Postgres, batch selection uses `FOR UPDATE SKIP LOCKED` to avoid contention between workers |
 | Heartbeat | Poller refreshes `heartbeat_at` every 15 s, filtered by `locked_by` | Refreshes `lease_expires_at` with `WHERE lease_token = :mine`. If 0 rows are updated, the lease is lost: the job's cancel flag is set and it stops at its next checkpoint without writing |
 | Expiry | Orphan recovery after 75 s: re-queue if never started, else fail | Expired leases are re-queued while attempts remain. Because steps are idempotent and outputs stored, a part-way job *resumes* rather than failing. It fails only when attempts are spent |
-| Final write | `_finish` unfenced (SR-14) | Every write fenced by `lease_token` |
+| Final write | `_finish` unfenced (SR-14) | Every transaction fenced by the lease-lock protocol below |
 | Attempt history | `attempts` counter only | `job_attempts` (append-only): job, attempt_no, worker, lease_token, started, ended, outcome, error |
 | Duplicate delivery | `dedupe_key` stops duplicate enqueues | Plus: steps unique on (run, stage, item_key); applied records unique on (`origin_step_id`, `origin_seq`); fenced writes stop a stale worker |
+
+**Lease-fenced transaction protocol** (applies to every job transaction):
+
+```
+BEGIN;
+  -- Postgres: lock the job row and re-check ownership and expiry, with a safety margin
+  SELECT id FROM jobs
+   WHERE id = :job AND lease_token = :mine AND lease_expires_at > now() + interval '15 seconds'
+   FOR UPDATE;                                  -- 0 rows → ROLLBACK; stop the job (lease lost or nearly expired)
+  ... domain writes (step output, proposals, records, run transition), each idempotent by its key ...
+COMMIT;                                         -- statement_timeout and a transaction time limit of 10 s
+```
+
+- **Why this is safe:**
+  - Taking over a job (re-claim after expiry) and renewing a lease (heartbeat) both update the job row, so both wait for this lock.
+  - While a domain transaction is open, nobody else can take the lease.
+  - The 15-second margin is longer than the 10-second transaction limit, so a lease can't expire *during* a transaction that passed the check.
+- **SQLite (development):** `BEGIN IMMEDIATE` (single writer), then the same check as a conditional update (`UPDATE jobs SET lease_token = lease_token WHERE … AND lease_expires_at > now + 15 s`); 0 rows → rollback.
+- **Lease state by moment:**
+
+| Moment | What happens |
+|---|---|
+| Lost or nearly expired **before** a transaction | The check returns 0 rows → rollback → the job stops, and nothing from it commits. The next owner resumes from stored steps |
+| **During** a transaction | Can't happen: the row lock blocks take-over, and the margin covers expiry. If the transaction exceeds its time limit, the database aborts it, so nothing commits and the job stops |
+| Commit fails (connection lost, deadlock) | The outcome is unknown to the worker, so it stops. The next owner finds either the committed records (and skips them, thanks to the idempotency keys) or nothing (and re-applies them from the stored step output) |
+| **After** commit, before the next transaction | Committed work stands, because it was done under a valid lease. The next transaction's check fails and the job stops |
+| Heartbeat can't renew (database slow) | Leases are 75 s and renewals every 15 s, so 4 missed renewals are tolerated. The job checks its own lease before each model or HTTP call and stops early when the remaining lease is under 30 s |
+
+- **Side effects outside the database** (model calls, downloads) aren't transactional. They may repeat after a take-over, which costs money but never duplicates records. Their results are stored only through fenced transactions; downloads are keyed by content hash.
+- **Idempotency and duplicate protection are unchanged:** step keys, (`origin_step_id`, `origin_seq`), evidence and proposal keys, and job `dedupe_key`.
 
 **Concurrency:**
 - Per worker: concurrency setting (existing).
@@ -431,6 +474,12 @@ A claim proposal with new basis evidence therefore has a new fingerprint and *ca
 **Acceptance criteria** (proposed tests):
 1. Fault injection kills the worker after each stage, item and side effect, then resumes. The final records equal an uninterrupted run, with zero duplicate sources, evidence, captures, claims or proposals.
 2. A stale worker whose lease expired can't change any row.
+7. **Lease loss during side effects** (proposed; Postgres, with injected delays):
+   - (a) worker A opens a fenced transaction and pauses mid-write; the lease clock passes expiry; worker B's re-claim waits on the row lock; A commits; B then claims, resumes, and creates no duplicates;
+   - (b) A's lease is taken before it begins a transaction → A's check returns 0 rows and nothing from A commits;
+   - (c) A's transaction exceeds the 10-second limit → it is aborted with nothing committed, and B resumes cleanly;
+   - (d) the connection drops at commit → the resumed run has exactly one copy of each record;
+   - (e) the heartbeat is blocked by a long transaction → no take-over happens while the lock is held.
 3. Two concurrent "continue" requests produce one resume job.
 4. The same quote proposed in two sessions creates one evidence record and two capture rows.
 5. "Not" or a changed digit or matra in a quote produces a different key.
@@ -730,9 +779,10 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 | Field | Values |
 |---|---|
 | `access_level` | open, team (default), restricted (named people or roles via `access_grants`), sacred_or_secret (named people only) |
-| `consent_status` (community and oral material) | not_required, obtained, pending, refused, withdrawn; with `consent_records` (who gave it, for whom, date, document, expiry, and allowed permissions) |
-| `usage_scope` | research_only, internal_team, publication, commercial |
-| `rights_status` | unknown, public_domain, licensed, permission_required, cleared, restricted; with holder, licence (including whether commercial use is covered), territory, term |
+| `consent_status` (community and oral material) | not_required, obtained, pending, refused, withdrawn; with `consent_records` (who gave it, for whom, date, document, expiry) |
+| `consent_scope` (on each consent record; controlled; multi-valued) | `view`, `ai_processing`, `external_search`, `creative_use`, `publication`, `commercial_use`, exactly the six permissions. **Each value is granted on its own; none implies another.** An empty scope grants nothing. Adding a value is a new consent event (audited); removing one is a partial withdrawal |
+| `usage_scope` (ordered) | `research_only` < `internal_team` < `publication` < `commercial`. Compared by rank: "≥ publication" means `publication` or `commercial`. Default `internal_team`. An unrecognised or missing value is treated as `research_only` (lowest) |
+| `rights_status` | unknown (default), public_domain, licensed, permission_required, cleared, restricted; with holder, licence terms (`covers_publication`, `covers_commercial`), territory, term, and **basis** (required for `public_domain`, `licensed` and `cleared`: the evidence or reference for the rights decision). Set by an editor or above, with a reason; audited |
 | Project privacy | From D-05, when delivered |
 
 **Six permissions**, each evaluated separately. Allowing one never implies another.
@@ -740,18 +790,19 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 | Permission | Allows | Default (no deny rule applies) |
 |---|---|---|
 | `view` | Seeing the record's content | Allowed for members with access to its project (all members until D-05); restricted needs a grant; sacred_or_secret needs a named grant |
-| `ai_processing` | Sending it to any model (prompts, embeddings) | Allowed unless community or oral material, which needs consent including ai_processing |
+| `ai_processing` | Sending it to any model (prompts, embeddings) | Allowed unless community or oral material, which needs `ai_processing` in `consent_scope` |
 | `external_search` | Using its terms (names, quotes) in queries to outside providers | Allowed unless access_level is restricted or sacred, or it's community material without that consent |
-| `creative_use` | Use in the Idea Lab, story leads and the Writer | Allowed for team or open material; community material needs consent |
-| `publication` | Inclusion in exports marked for publication | Needs `usage_scope` ≥ publication, rights not `permission_required` or `restricted`, and consent if community material |
-| `commercial_use` | Use in commercial deliverables | Needs `usage_scope` = commercial, rights `public_domain`, `cleared`, or `licensed` with commercial use covered, and consent if community material |
+| `creative_use` | Use in the Idea Lab, story leads and the Writer | Allowed for team or open material that isn't consent-dependent. Community or oral material needs **`creative_use` in `consent_scope`**. `ai_processing` consent doesn't count. Because those three tools are AI tools, they need **both** `creative_use` and `ai_processing`, each decided separately |
+| `publication` | Inclusion in exports marked for publication | **Allowed only if all hold:** `usage_scope` ≥ `publication`; `rights_status` is `public_domain`, `cleared`, or `licensed` with `covers_publication`; for community or oral material, `publication` in `consent_scope`. **`unknown`, `permission_required` and `restricted` always deny** |
+| `commercial_use` | Use in commercial deliverables | **Allowed only if all hold:** `usage_scope` = `commercial`; `rights_status` is `public_domain`, or `cleared` with a commercial basis recorded, or `licensed` with `covers_commercial`; for community or oral material, `commercial_use` in `consent_scope`. `unknown`, `permission_required` and `restricted` always deny |
 
 **Evaluation**, `decide(actor, record, permission) → Allow | Deny(reason)`:
 1. **Deny rules first; any deny wins.**
    - The person lacks `view` (for every permission).
    - sacred_or_secret: denies every permission except `view` for named grantees, unless a consent record explicitly allows that permission.
    - consent `pending`, `refused` or `withdrawn`: denies everything except `view` for grantees.
-   - rights `restricted`: denies publication and commercial use.
+   - **rights fail closed:** any `rights_status` not on the permission's allow list (including `unknown`) denies `publication` and `commercial_use`.
+   - **consent-dependent material** (community or oral, or any record with a consent record): denies each permission whose value is missing from `consent_scope`, checked separately for each permission. There is no inference between permissions.
    - quarantine.
    - Deny on any record up the chain.
 2. **Chain:**
@@ -803,8 +854,18 @@ Then:
 | Exports | Each export declares its purpose (internal, publication, commercial). Items failing `publication` or `commercial_use` are redacted with a notice; the export is audited | Missing |
 | Audit | Reads of restricted and sacred records are logged | Missing |
 
+**Rights and consent acceptance tests** (proposed; none written or run):
+1. Community record with `consent_scope = {view, ai_processing}`: `creative_use` denied, and the Idea Lab, Writer and story leads exclude it; Copilot (AI) use allowed for granted viewers.
+2. Same record with `{view, creative_use}` only: `creative_use` allowed but `ai_processing` denied, so the AI-based creative tools still exclude it (both needed). It may appear in a manual dossier section.
+3. Adding `creative_use` to the scope creates an audited consent event. Removing it takes effect at the next `decide` call (partial-withdrawal path).
+4. Record with `rights_status = unknown` and `usage_scope = publication`: a publication export redacts it with "rights unknown"; an internal export includes it.
+5. `licensed` without `covers_publication` → publication denied; with it → allowed. `cleared` without a basis can't be saved.
+6. `usage_scope = internal_team` with `rights_status = public_domain` → publication denied (scope too low). A missing or invalid `usage_scope` → treated as `research_only`.
+7. `commercial_use` with `licensed` plus `covers_publication` only → denied.
+8. Changing an existing record's rights from `unknown` to `cleared` requires an editor, a reason and a basis, and is audited.
+
 **Canary acceptance test** (proposed):
-1. Create restricted and sacred records, and community records with partial consent (for example view plus ai_processing only), each with unique marker strings.
+1. Create restricted and sacred records, community records with partial consent (`{view, ai_processing}` and `{view, creative_use}`), and a record with unknown rights, each with unique marker strings.
 2. For every permission and every path (all API endpoints, search, embeddings input, Copilot prompt via the fake model, outbound query log, timeline, briefs, exports by purpose, Idea Lab, Writer), assert that markers appear **only** where `decide` allows.
 3. Withdraw consent mid-run and assert the next model call and the next query exclude the marker.
 
@@ -937,7 +998,7 @@ Numbers are assigned at build time; all are additive.
 
 | Phase | Contents (in order) | Entry conditions | Exit criteria (proposed tests and checks) |
 |---|---|---|---|
-| **P0 — Trust, safety and operations** | **Safeguards:** CR-01 to CR-04; RA-06 per D-01. **Operations:** SR-01 logging and redaction; SR-02 row-level security (M1); SR-14 job fencing (M2); SR-04 Postgres CI. **Abuse and cost:** per-person rate limits on AI-starting endpoints and uploads (D-28); per-person share of the daily AI budget (configurable, §C8.2); cost cap counting every provider (SR-07); budget warning at 80%. **Uploads:** size limit checked from `Content-Length` and while streaming, before parsing (SR-11). **Configuration:** production refuses to start without `SUPABASE_URL`, `FILE_STORAGE=supabase` and its secret key, `API_CORS_ORIGINS` and `CRON_SECRET` (SR-03); `ops.check` reports each. **Backup and rollback:** before each migration, back up and verify (`ops.backup`, or Supabase's own backups if the plan includes them: U-08); preview with `alembic upgrade head --sql`; apply; `ops.check`. Code rollback = redeploy the previous version (the database stays ahead, which is supported). Database rollback = restore from the backup, not downgrade, unless the migration is metadata-only (M1). UX-07; `CLAUDE.md` refresh; review report for CR-01-affected claims. **Estimate: provisional**, about 2–3 weeks of build, excluding the blocker checks; to be re-estimated once U-03, U-07, U-08 and U-10 are cleared | D-01, D-28; blockers U-03, U-07, U-08, U-10 cleared (§C9.3) | §B11 regression tests plus the new P0 tests pass on SQLite and Postgres; row-level security check passes on Supabase; a stale-lease test can't overwrite a job; an oversized upload is refused before parsing; production start fails on missing configuration; a backup is restored once as a rehearsal |
+| **P0 — Trust, safety and operations** | **Safeguards:** CR-01 to CR-04; RA-06 per D-01. **Operations:** SR-01 logging and redaction; SR-02 row-level security (M1); SR-14 job fencing (M2); SR-04 Postgres CI. **Abuse and cost:** per-person rate limits on AI-starting endpoints and uploads (D-28); per-person share of the daily AI budget (configurable, §C8.2) with budget reservations so concurrent calls can't overshoot (D-32); cost cap counting every provider (SR-07); budget warning at 80%. **Uploads:** size limit checked from `Content-Length` and while streaming, before parsing (SR-11). **Configuration:** production refuses to start without `SUPABASE_URL`, `FILE_STORAGE=supabase` and its secret key, `API_CORS_ORIGINS` and `CRON_SECRET` (SR-03); `ops.check` reports each. **Backup and rollback:** before each migration, back up and verify (`ops.backup`, or Supabase's own backups if the plan includes them: U-08); preview with `alembic upgrade head --sql`; apply; `ops.check`. Code rollback = redeploy the previous version (the database stays ahead, which is supported). Database rollback = restore from the backup, not downgrade, unless the migration is metadata-only (M1). UX-07; `CLAUDE.md` refresh; review report for CR-01-affected claims. **Estimate: provisional**, about 2–3 weeks of build, excluding the blocker checks; to be re-estimated once U-03, U-07, U-08 and U-10 are cleared | D-01, D-28, D-32; blockers U-03, U-07, U-08, U-10 cleared before deployment (§C9.3) | §B11 regression tests plus the new P0 tests pass on SQLite and Postgres; row-level security check passes on Supabase; a stale-lease test can't overwrite a job; lease-loss tests (§C2.3 AC 7) and budget tests (§C8.2) pass; an oversized upload is refused before parsing; production start fails on missing configuration; a backup is restored once as a rehearsal |
 | **P1 — Foundations** | Separate worker (D-08); M3, M4 (pipeline steps, keys, captures); `visibility` module with all reads routed through it (levels all `team`); model policy and Gemini schema checks; gold set and **baseline**; M5 source fields; M6 entities and resolver (S2), with §C3.6 visibility; M7 results; pipeline Phases 1–2 (S1–S9, R-draft) plus recompute; depth profiles | P0 done; D-07, D-08, D-09, D-16, D-19, D-20, D-24; expert panel engaged | Baseline recorded; the §C2.3 fault-injection tests pass; S1–S9 contracts' AC pass; no regression on the hard gates |
 | **P2 — Sources and analysis** | Feasibility spikes per source class; polite fetcher; adapters in order of confirmed feasibility; OCR; M8, M9; Phase 3 (S10–S14, S17, R-final); "analyse new evidence" runs; rules R2, R3, R5; evidence grade (§C4.4) | P1 exit; D-03, D-04, D-10, D-11, D-22, D-23; spikes passed | Benchmark P2 targets met; grade tests pass; rules tested |
 | **P3 — Governance, knowledge, geography, culture** | M10 and the community knowledge policy (**before** any capture); §C4.6 enforcement with the canary test; S15; rules R4, R6, R7; Geographic Research; timeline; connections; entity pages; Cultural Intelligence v1; access and field tasks; hand-offs; Discovery → session; story leads (S16) as a separate run | P2 exit; D-13, D-15, D-21, D-25, D-26 decided | Canary test passes; question-to-idea journey without retyping; cultural-context target met |
@@ -966,7 +1027,25 @@ Numbers are assigned at build time; all are additive.
   - (b) the workspace's unused budget today is at least `AI_SHARED_RESERVE` × the cap. This is borrowing unused capacity, recorded in the usage log.
 - Borrowing stops as soon as the remaining budget falls to the reserve, so a single person can't drain the day.
 - Budget counts every provider, including fallback (SR-07).
-- The check reads totals and then calls, so small overshoots under concurrency are possible (existing behaviour, low).
+- **Atomicity: reservations (required in P0, recommended).** Without them, the check reads totals and then calls, so parallel calls can overshoot: today up to (concurrent calls) × (largest call). The per-person share and borrowing rule above are race-sensitive, so P0 adds reservations:
+  1. Before a call, in one transaction holding `pg_advisory_xact_lock(<workspace budget key>)` (SQLite: `BEGIN IMMEDIATE`), compute **used today + active reservations + this call's estimate**, for both the workspace and the person. Apply the cap, share and reserve rules. If allowed, insert an `ai_budget_reservations` row (person, estimate, expiry in 10 minutes).
+  2. The estimate = input tokens (known before the call, counted conservatively) + the call's `max_output_tokens`, so actual usage can't exceed it.
+  3. After the call, one transaction writes the usage log (actual tokens, existing) and deletes the reservation. On failure the reservation is deleted. If the process dies, it expires.
+  4. Fallback attempts reserve again for the fallback provider's estimate.
+  5. Result: **no overshoot of the workspace cap or a person's share**, other than from provider token counts that exceed the configured maximum (provider error, logged).
+- **Deferral is allowed only under D-32**, and only while all of these hold:
+  - a single API process with worker concurrency ≤ 2 (no separate worker yet);
+  - the per-person share set to 1.0 (that is, share enforcement off);
+  - accepting a documented maximum overshoot of 2 × (largest call's input + output) per day.
+
+  Reservations become mandatory when any condition stops holding, and in any case before the separate worker ships (P1, D-08).
+- **Budget acceptance tests** (proposed):
+  - (a) 10 concurrent calls whose estimates together exceed the remaining budget: the sum of admitted estimates ≤ the remaining budget, and the rest are refused with a clear message;
+  - (b) a person at 39% with two concurrent calls each worth 5%: at most one is admitted when the reserve rule doesn't apply;
+  - (c) borrowing stops exactly at the reserve;
+  - (d) a crashed call's reservation expires and frees budget;
+  - (e) fallback attempts reserve and settle separately;
+  - (f) actual usage below the estimate releases the difference on settle.
 
 **AC** (proposed tests):
 - a person at their share is refused while the reserve is reached, and allowed while unused capacity is above it;
@@ -981,70 +1060,90 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 ## C9. Open Decisions, Approvals, Blockers and Readiness
 
-### C9.1 Approvals requested
+### C9.1 Sign-off register
 
-| # | Item | Status |
-|---|---|---|
-| AP-1 | Part C version 3.2 as the implementation blueprint | Awaiting approval |
-| AP-2 | P0 scope as extended in version 3.1 (§C8) | Awaiting approval |
-| AP-3 | Source fields (§C4.1a), governance rules R1–R7 and the evidence grade algorithm (§C4.4) | Awaiting approval |
-| AP-4 | Entity identity and visibility rules: no auto-merge; scoped knowledge (§C3.3, §C3.6) | Awaiting approval |
-| AP-5 | Evaluation process, expert time and evaluation token budget (§C6) | Awaiting approval |
-| AP-6 | Run lifecycle, readiness definitions and recovery design (§C1.2, §C1.4, §C2.3) | Awaiting approval |
-| AP-7 | Six-permission model, deny-first evaluation, read-time enforcement, withdrawal behaviour and canary test (§C4.6) | Awaiting approval |
-| AP-8 | Release boundaries B-1 to B-3 as hard gates (§C8.1) | Awaiting approval |
-| AP-9 | Citation classes: drafts may cite proposals; finals and downstream modules may not (§C2.4) | Awaiting approval |
+**(A) Architecture approval**: approves the design as the blueprint. It authorises no build work.
 
-### C9.2 Decisions
+| # | Item | Approver | Status |
+|---|---|---|---|
+| AP-1 | Part C version 3.3 as the implementation blueprint | Product owner; founders' review | Awaiting approval |
+| AP-3 | Source fields (§C4.1a), rules R1–R7, evidence grade (§C4.4) | Product owner, with domain expert review | Awaiting approval |
+| AP-4 | Entity identity and visibility rules (§C3.3, §C3.6) | Product owner | Awaiting approval |
+| AP-5 | Evaluation process, expert hours, evaluation token budget (§C6) | Product owner; founders (budget) | Awaiting approval |
+| AP-6 | Run lifecycle, readiness, recovery and fencing (§C1.2, §C1.4, §C2.3) | Product owner (engineering review) | Awaiting approval |
+| AP-7 | Six permissions, consent scope, fail-closed rights, read-time enforcement, withdrawal, canary test (§C4.6) | Product owner; founders (rights policy) | Awaiting approval |
+| AP-8 | Release boundaries B-1 to B-3 (§C8.1) | Product owner | Awaiting approval |
+| AP-9 | Citation classes (§C2.4) | Product owner | Awaiting approval |
+
+**(B) P0 build authorisation**: a separate go-ahead to start building P0.
+
+| # | Item | Approver | Status |
+|---|---|---|---|
+| AP-2 | Start P0 (scope in §C8, estimate provisional) | Product owner | Awaiting authorisation. Valid only once D-01, D-28 and D-32 are decided. The operational blockers in (D) must be cleared before the related P0 items are **deployed** (code can be built and tested meanwhile) |
+
+**(C) Owner decisions:** listed in §C9.2, each with an owner role and the phase that needs it. Decisions needed for P0: **D-01, D-28, D-32**.
+
+**(D) Operational blockers:** listed in §C9.3, each with a required action and who does it.
+
+### C9.2 Owner decisions
+
+Owner roles:
+- **PO:** product owner.
+- **F:** founders.
+- **PO+X:** product owner with the domain expert panel.
+- **PO+E:** product owner with engineering.
+
+Every decision below is open except D-06, which is settled and kept for reference.
 
 | ID | Decision | Recommendation | Needed by |
 |---|---|---|---|
-| D-01 | Deep research source acceptance | Pause at the shortlist checkpoint, with "approve all" | P0 |
-| D-02 | Idea Lab inputs | Verified plus labelled disputed; update `CLAUDE.md` | P3 |
-| D-03 | Paid web search | Only after tiers and resolver exist (P2), capped, tier_3 only | P2 |
-| D-04 | Team email for Crossref and Unpaywall | Yes, a shared team address | P2 |
-| D-05 | Per-project privacy | Before external collaborators join; enforced through the `visibility` module | Alongside |
-| D-06 | Cultural, Video and Geographic scope | **Settled: in scope** | — |
-| D-07 | AI models | Per-task models, pinned, benchmark-gated | P1 |
-| D-08 | Worker hosting | Separate Render background worker (paid) | P1 |
-| D-09 | Entity storage | Postgres tables | P1 |
-| D-10 | Fetching archives and government sites | API or bulk, then polite page fetching, then manual capture | P2 |
-| D-11 | Translation | Spike two options on the benchmark | P2 |
-| D-12 | Transcription | Spike on Indian-language samples | P4 |
-| D-13 | Maps | OpenStreetMap-based, within its usage policy | P3 |
-| D-14 | Rights scope | Metadata first, workflow later | P4 |
-| D-15 | Community knowledge and consent policy | Write and approve before any capture | P3 |
-| D-16 | Research standard of record | Adopt §A2, §A3 and Part C; record in `CLAUDE.md` | P1 |
-| D-17 | "Canon" | Verified claims and accepted dossier sections | — |
-| D-18 | Licensed newspaper archives | Decide in P4 with cost | P4 |
-| D-19 | PostGIS | Not yet: lat/lon plus GeoJSON | P1 |
-| D-20 | Entity scope | Workspace-wide identity with scoped knowledge (§C3.6) | P1 |
-| D-21 | Hand-offs and story-lead start | Suggest by default; automatic per session setting later | P3 |
-| D-22 | Rule R2 | Adopt: tier_3, unverified or unassigned never sole support | P2 |
-| D-23 | Rule R5 | Adopt, with the verifier's confirmation recorded | P2 |
-| D-24 | Expert panel | Name 2–3 domain researchers and a reviewer; approve hours | P1 |
-| D-25 | First states for regional sources | Three states from current projects | P3 |
-| D-26 | Database role for the API | **Keep the owner connection now**, with all enforcement in services. Revisit a non-owner role with row policies together with D-05 (needs per-request identity in the connection, which is a larger change) | P3 |
-| D-27 | Show that hidden records exist? | **No**: no counts or hints, to avoid inference | P1 |
-| D-28 | P0 rate limits and budget share | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; `AI_USER_DAILY_SHARE` 0.40 and `AI_SHARED_RESERVE` 0.25, with owner overrides (§C8.2). Adjust from usage data | P0 |
-| **D-30** | Rank of project sources | **Rank 2, with tier_2**: eligible support, never "tier_1 present" | P2 |
-| **D-31** | Evidence grade per viewer | **Yes**: computed on the evidence the viewer can see, so grades never leak hidden evidence | P2 |
-| D-29 | Waiting runs | Flag stale after 14 days; never auto-close; a person can close | P1 |
+| D-01 (PO) | Deep research source acceptance | Pause at the shortlist checkpoint, with "approve all" | P0 |
+| D-02 (PO) | Idea Lab inputs | Verified plus labelled disputed; update `CLAUDE.md` | P3 |
+| D-03 (F) | Paid web search | Only after tiers and resolver exist (P2), capped, tier_3 only | P2 |
+| D-04 (PO) | Team email for Crossref and Unpaywall | Yes, a shared team address | P2 |
+| D-05 (PO) | Per-project privacy | Before external collaborators join; enforced through the `visibility` module | Alongside |
+| D-06 (PO, settled) | Cultural, Video and Geographic scope | **Settled: in scope** | — |
+| D-07 (F) | AI models | Per-task models, pinned, benchmark-gated | P1 |
+| D-08 (F) | Worker hosting | Separate Render background worker (paid) | P1 |
+| D-09 (PO+E) | Entity storage | Postgres tables | P1 |
+| D-10 (PO) | Fetching archives and government sites | API or bulk, then polite page fetching, then manual capture | P2 |
+| D-11 (PO+X) | Translation | Spike two options on the benchmark | P2 |
+| D-12 (PO+E) | Transcription | Spike on Indian-language samples | P4 |
+| D-13 (PO+E) | Maps | OpenStreetMap-based, within its usage policy | P3 |
+| D-14 (F) | Rights scope | Metadata first, workflow later | P4 |
+| D-15 (PO+X) | Community knowledge and consent policy | Write and approve before any capture | P3 |
+| D-16 (PO) | Research standard of record | Adopt §A2, §A3 and Part C; record in `CLAUDE.md` | P1 |
+| D-17 (PO) | "Canon" | Verified claims and accepted dossier sections | — |
+| D-18 (F) | Licensed newspaper archives | Decide in P4 with cost | P4 |
+| D-19 (PO+E) | PostGIS | Not yet: lat/lon plus GeoJSON | P1 |
+| D-20 (PO) | Entity scope | Workspace-wide identity with scoped knowledge (§C3.6) | P1 |
+| D-21 (PO) | Hand-offs and story-lead start | Suggest by default; automatic per session setting later | P3 |
+| D-22 (PO+X) | Rule R2 | Adopt: tier_3, unverified or unassigned never sole support | P2 |
+| D-23 (PO+X) | Rule R5 | Adopt, with the verifier's confirmation recorded | P2 |
+| D-24 (F) | Expert panel | Name 2–3 domain researchers and a reviewer; approve hours | P1 |
+| D-25 (PO+X) | First states for regional sources | Three states from current projects | P3 |
+| D-26 (PO+E) | Database role for the API | **Keep the owner connection now**, with all enforcement in services. Revisit a non-owner role with row policies together with D-05 (needs per-request identity in the connection, which is a larger change) | P3 |
+| D-27 (PO) | Show that hidden records exist? | **No**: no counts or hints, to avoid inference | P1 |
+| D-28 (PO) | P0 rate limits and budget share | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; `AI_USER_DAILY_SHARE` 0.40 and `AI_SHARED_RESERVE` 0.25, with owner overrides (§C8.2). Adjust from usage data | P0 |
+| D-30 (PO+X) | Rank of project sources | **Rank 2, with tier_2**: eligible support, never "tier_1 present" | P2 |
+| D-31 (PO) | Evidence grade per viewer | **Yes**: computed on the evidence the viewer can see, so grades never leak hidden evidence | P2 |
+| D-29 (PO) | Waiting runs | Flag stale after 14 days; never auto-close; a person can close | P1 |
+| D-32 (PO+E) | Budget reservations in P0 | **Build them in P0** (§C8.2). Defer only under the stated conditions, with a documented overshoot bound | P0 |
 
-### C9.3 Implementation blockers
+### C9.3 Operational blockers
 
-| Blocker | Blocks | How to clear |
-|---|---|---|
-| D-01, D-28 | P0 | Your decision |
-| **U-03:** Render environment variables unknown | P0 configuration refusals (could stop production starting) | Check the Render dashboard; set missing values *before* deploying the refusals |
-| **U-07:** database role behind `DATABASE_URL` | P0 row-level security migration and boundary B-1 | One read-only check: `select current_user, (select rolbypassrls from pg_roles where rolname = current_user)`. Expected: owner or bypass, which is consistent with production working while row-level security is already on for those tables (switched on by hand). If not, the P0 migration would need policies first, or it would lock the API out |
-| **U-08:** production backup capability unknown (Supabase plan; nothing schedules `ops.backup`) | P0 migration procedure | Confirm the plan's backups, or schedule `ops.backup` with off-site copies |
-| **U-10:** restore never rehearsed | P0 migrations | Restore one backup to a scratch database and run `ops.check` |
-| D-08 budget for the worker | P1 | Your decision |
-| D-24 expert panel | P1 exit (baseline) | Name the people and hours |
-| D-05 per-project privacy | Boundary B-2 (private projects, external collaborators) | Decide; build in P1 or alongside |
-| Feasibility spikes (U-06) | P2 adapters | Run in early P2 |
-| D-15 policy, plus boundary B-3 | Any restricted community capture (P3) | Draft with the experts; approve; canary test |
+| Blocker | Blocks | Required action | Who |
+|---|---|---|---|
+| **U-03:** Render environment variables unknown | Deploying the P0 configuration refusals | Check the Render dashboard; set `FILE_STORAGE`, `SUPABASE_SECRET_KEY`, `API_CORS_ORIGINS`, `CRON_SECRET`, `SUPABASE_URL` before deploying | Owner with Render access |
+| **U-07:** database role behind `DATABASE_URL` | Deploying the P0 row-level security migration; boundary B-1 | Run (read-only): `select current_user, (select rolbypassrls from pg_roles where rolname = current_user)`. Expected: owner or bypass (consistent with production working while row-level security is already on). If not, add policies before the migration | Owner with Supabase access |
+| **U-08:** production backup capability unknown | Any P0 migration | Confirm the Supabase plan's backups, or schedule `ops.backup` with off-site copies | Owner with Supabase access |
+| **U-10:** restore never rehearsed | Any P0 migration | Restore one backup to a scratch database; run `ops.check` | Engineering, with the owner |
+| **U-09:** caching of user-specific web requests unverified | Boundary B-2 | Review every server-side fetch for caching (code review, no production access needed) | Engineering (P1) |
+| D-24 expert panel not named | P1 exit (baseline) | Name 2–3 researchers and a reviewer; approve hours | Founders |
+| D-08 worker budget | P1 | Approve a paid worker service | Founders |
+| D-05 per-project privacy | Boundary B-2 | Decide timing | Product owner |
+| Feasibility spikes (U-06) | P2 adapters | Run in early P2 | Engineering |
+| D-15 policy and boundary B-3 | Restricted community capture (P3) | Draft with the experts; approve; canary test | Product owner and expert panel |
 
 ### C9.4 Remaining contradictions to resolve
 
@@ -1057,6 +1156,12 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 | 5 | `CLAUDE.md` layout and pyflakes command still list removed Streamlit files | P0 `CLAUDE.md` refresh |
 | 6 | `docs/DEPLOYMENT.md` presents `ops.backup` as the backup method, but nothing runs it in production | U-08 |
 | 7 | The Research Studio brief component labels every brief "Draft from unreviewed quotes" (hard-coded, RA-08), while §C2.4 distinguishes drafts and finals | Fixed when R-final ships (P2); until then the label stays, and it is accurate, because today's briefs are all drafts |
+
+Version 3.3 also resolves:
+- creative use being implied by other consent (now separate, §C4.6);
+- publication with unknown rights (now fails closed);
+- fencing checked per statement rather than per transaction (§C2.3);
+- budget overshoot left open (reservations, D-32).
 
 Version 3.2 also resolves:
 - R-draft citations vs approved-only output (§C2.4);
@@ -1075,7 +1180,7 @@ Version 3.1 also resolves these version 3 contradictions:
 
 | Phase | Verdict |
 |---|---|
-| **P0** | **Specified; ready to start** once AP-1 and AP-2 are approved, D-01 and D-28 are decided, and blockers U-03, U-07, U-08 and U-10 are cleared. The estimate is provisional. Nothing here is production-ready until its tests are written and pass |
+| **P0** | **Specified; buildable on authorisation.**<br>- Build may start when AP-1 is approved and AP-2 authorised, with D-01, D-28 and D-32 decided.<br>- **Deployment** of the configuration refusals and the migrations waits for U-03, U-07, U-08 and U-10.<br>- The estimate is provisional.<br>- No test has been written or run; nothing is production-ready until its tests exist and pass. |
 | **P1** | **Specified and implementable** after AP-3 to AP-9 and decisions D-07, D-08, D-09, D-16, D-19, D-20, D-24, D-27, D-29. It delivers boundary B-2 only if D-05 is built with it. The expert panel is the long-lead item: start it now |
 | **P2** | **Not ready:** depends on feasibility spikes for India-first sources. The analysis design (Phase 3, grade, rules) is complete; D-30 and D-31 are needed |
 | **P3–P4** | **Design-complete, not build-ready:** depends on earlier phases and on D-12 to D-15, D-18, D-21, D-25, D-26 |

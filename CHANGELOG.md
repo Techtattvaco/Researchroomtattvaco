@@ -38,6 +38,13 @@ All notable changes to Research Room are recorded here.
     - release boundaries B-1 to B-3;
     - a configurable AI budget share;
     - a provisional P0 estimate, with blockers U-03, U-07, U-08 and U-10.
+  - **Part C version 3.3 (for sign-off):**
+    - consent scope as a controlled list of the six permissions; creative-use consent is separate from AI-processing consent;
+    - publication and commercial use fail closed: unknown rights deny (version 3.2 allowed publication with unknown rights);
+    - every job transaction locks and re-checks its lease before committing, with behaviour defined for lease loss before, during and after a transaction;
+    - budget reservations under a database lock in P0, deferrable only under D-32's conditions;
+    - proposed acceptance tests for consent, rights, lease loss and concurrent budget checks (none written or run);
+    - sign-off register split into architecture approval, P0 authorisation, owner decisions with owners, and operational blockers with required actions.
 - The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research
