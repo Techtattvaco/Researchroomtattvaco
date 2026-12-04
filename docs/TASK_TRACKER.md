@@ -176,8 +176,8 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 
 ## Product audit and alignment review (2026-12-04)
 
-Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting approval** (approvals AP-1 to AP-7, `PRODUCT_AUDIT.md` §C9); nothing below has started.
-- **Part C (version 3.1, current proposal):** architecture, stage contracts, data model, governance rules, evaluation, migrations, roadmap, blockers and readiness verdict.
+Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting approval** (approvals AP-1 to AP-9, `PRODUCT_AUDIT.md` §C9); nothing below has started.
+- **Part C (version 3.2, current proposal):** architecture, stage contracts, data model, governance rules, evaluation, migrations, roadmap, blockers and readiness verdict.
 - **Part A:** vision alignment, research method and India-first sources.
 - **Part B:** verified code findings.
 
@@ -199,7 +199,12 @@ Full review: `docs/PRODUCT_AUDIT.md`. The roadmap is **awaiting approval** (appr
 | P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |
 | P4 | Video Intelligence, media evidence, film, music and newspaper sources, rights and clearance, Cultural Intelligence v2 | P4 | Not started | Video quotes verified by timestamp |
 
-Open decisions: D-01 to D-29 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has a recommendation in `PRODUCT_AUDIT.md` §C9. P0 needs D-01 and D-28, plus confirming the Render settings (U-03) and production backups (U-08).
+Open decisions: D-01 to D-31 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has a recommendation in `PRODUCT_AUDIT.md` §C9. P0 needs D-01 and D-28, plus clearing blockers U-03 (Render settings), U-07 (database role), U-08 (backups) and U-10 (restore rehearsal). The P0 estimate is provisional.
+
+Release boundaries (hard gates, `PRODUCT_AUDIT.md` §C8.1):
+- **B-1:** P0 row-level security is not application privacy.
+- **B-2:** no private projects or external collaborators before P1 visibility (and D-05).
+- **B-3:** no restricted community capture before P3 governance and the canary test.
 
 ## Original milestones
 

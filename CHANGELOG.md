@@ -31,6 +31,13 @@ All notable changes to Research Room are recorded here.
     - P0 extended (rate limits, cost cap, upload limit, configuration checks, backup and rollback);
     - blockers and a readiness verdict.
   - New verified findings SR-14 and SR-15.
+  - **Part C version 3.2:**
+    - citation classes: drafts may cite proposals, finals may not;
+    - six independently evaluated permissions, deny-first, checked at read time, with immediate consent withdrawal;
+    - evidence grade completed (tier ranks, eligibility per evidence item, contradiction comparisons, 16 examples);
+    - release boundaries B-1 to B-3;
+    - a configurable AI budget share;
+    - a provisional P0 estimate, with blockers U-03, U-07, U-08 and U-10.
 - The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research

@@ -1,8 +1,8 @@
 # Research Room — Product Alignment Review and Codebase Audit
 
-**Version 3.1 · 2026-12-04 · for approval.** No application code, migrations, production settings or data were changed for this review.
+**Version 3.2 · 2026-12-04 · for approval.** No application code, migrations, production settings or data were changed for this review.
 
-- **Part C (version 3.1, the current proposal; change log in §C0):** final architecture, stage contracts, data and entity model, governance rules, integration map, evaluation spec, migration plan, roadmap and approval register.
+- **Part C (version 3.2, the current proposal; change log in §C0):** final architecture, stage contracts, data and entity model, governance rules, integration map, evaluation spec, migration plan, roadmap and approval register.
 - **Part A (version 2):** measures Research Room against the full intended product: an AI-powered **cultural intelligence, research discovery, evidence management, knowledge and cinematic story-development platform**.
 - **Part B (version 1):** the codebase audit. It holds the verified findings (file and line) that Parts A and C refer to by ID, for example `RA-01` or `CR-02`.
 
@@ -28,7 +28,7 @@
 
 ---
 
-# Part C — Final Architecture and Implementation Readiness (version 3.1, for approval)
+# Part C — Final Architecture and Implementation Readiness (version 3.2, for approval)
 
 **Scope:** an architecture and planning review only. No application code, migrations, production settings or data were changed. Every acceptance criterion below is a *proposed* test; none has been written or run.
 
@@ -38,7 +38,22 @@
 
 **Stack:** Next.js, FastAPI and Supabase (Postgres, Auth, Storage, pgvector) stay. The only infrastructure addition is a separate worker process running the same code (§C1.3, decision D-08). Its technical reason: retrieval, OCR, transcription and long runs can't run reliably inside a free-plan web process that sleeps (SR-12).
 
-## C0. Version 3.1 change log
+## C0. Change log
+
+### Version 3.2
+
+Consistency and approval pass. Scope and roadmap unchanged.
+
+| # | Change | Sections |
+|---|---|---|
+| 1 | **Citation classes:**<br>- R-draft may cite pending proposals (`P` ids), labelled "unreviewed — not evidence".<br>- R-final cites approved evidence (`E`) and claims (`C`) only.<br>- Typed references stop any downstream module from treating a proposal as evidence. | §C2.4, R, S16, §C5 |
+| 2 | **Six permissions replace `effective_access`:**<br>- view, ai_processing, external_search, creative_use, publication and commercial_use, each evaluated separately.<br>- Deny-first evaluation, checked again at read time.<br>- Search filters stored conservatively; consent withdrawal takes effect immediately. | §C4.6, §C1.4, S4, S16, §C7.2 |
+| 3 | **Evidence grade completed:**<br>- tier ranks (including project sources);<br>- eligibility decided per evidence item inside source groups;<br>- contradiction comparison rules;<br>- grade computed per viewer;<br>- 8 edge-case examples and tests. | §C4.4 |
+| 4 | **Release boundaries as hard gates:**<br>- B-1: P0 row-level security is not application privacy.<br>- B-2: P1 visibility before private projects or external collaborators.<br>- B-3: P3 governance and the canary test before restricted community capture. | §C8.1 |
+| 5 | **Daily AI budget share** is configurable, with an owner override and borrowing of unused capacity above a reserve. | §C8.2, D-28 |
+| 6 | **P0 estimate** marked provisional. The Render settings, database role, backup and restore rehearsal are explicit P0 blockers. | §C8, §C9.3, §C9.5 |
+
+### Version 3.1
 
 | # | Change | Why | Sections |
 |---|---|---|---|
@@ -84,7 +99,7 @@ The research run has three phases. Each ends at a checkpoint where the run waits
 ```
 PHASE 1 — DISCOVER   S1 Understand ─► S2 Resolve entities ─► S3 Decompose ─► S4 Route ─► S5 Search ─► S6 Assess
                      ─► G2 SHORTLIST CHECKPOINT (blocking, per D-01)                [G1 inside S2/S3 if needed]
-PHASE 2 — READ       S8 Retrieve ─► S9 Extract evidence ─► R-draft (draft brief from unreviewed quotes, labelled)
+PHASE 2 — READ       S8 Retrieve ─► S9 Extract evidence ─► R-draft (draft brief citing pending proposals, labelled unverified)
                      ─► G3 EVIDENCE CHECKPOINT (blocking for Phase 3: claims need approved evidence)
 PHASE 3 — ANALYSE    S10 Claims (approved evidence only) ─► S11 Corroborate ─► S12 Conflicts ─► S15 Cultural context
                      ─► S13 Coverage ─► S14 Grade ─► R-final ─► run COMPLETED (research complete)
@@ -135,7 +150,7 @@ queued ─► running ─► **waiting_for_review** (checkpoint: shortlist | evi
 |---|---|---|
 | **Research complete** | The pipeline has done its work | The run reached `completed`, with S1–S15 and R-final finished or recorded as skipped with a reason |
 | **Editorially ready** (per sub-question and session) | People have decided what the run proposed | No unreviewed evidence, claim, conflict or context-note proposals from the session's runs; no open escalation; ≥ 1 sub-question with ≥ 1 *supported* claim |
-| **Ready for creative development** | Story work may start | Editorially ready for ≥ 1 sub-question; ≥ 1 supported claim that is usable for creative work (not restricted beyond the session's scope, §C4.6; not `tradition` cited as fact, R7); rights status shown (unknown is allowed, never hidden) |
+| **Ready for creative development** | Story work may start | Editorially ready for ≥ 1 sub-question; ≥ 1 supported claim for which `creative_use` is allowed (§C4.6) and which isn't `tradition` cited as fact (R7); rights status shown (unknown is allowed, never hidden) |
 
 The session page shows all three with the reasons when they're not met. S16 refuses to start unless creative-ready, and says which rule failed.
 
@@ -209,7 +224,7 @@ Legend: **In** = inputs, **Out** = outputs, **By** = responsible component, **De
 - *Out:* `SearchPlan` {items[]: {sub_question_id, provider, queries[] (with language and script), budget}}.
 - *By:* `source_routing` (a code table maps source classes to providers) plus a structured call for queries and variants.
 - *Dep:* S3, registry.
-- *Val:* only enabled providers; per-provider rate and budget limits; queries ≤ 200 characters; no restricted or sacred terms unless `consent_scope` includes `external_search` (§C4.6).
+- *Val:* only enabled providers; per-provider rate and budget limits; queries ≤ 200 characters; no term drawn from a record unless `external_search` is allowed for that record (§C4.6).
 - *Gate:* none.
 - *Fail:* no provider for a class → the item is recorded as "no provider" and feeds S13 (gap: "needs archive visit / provider X").
 - *AC:* every sub-question has search items or an explicit "no provider" gap; tier_1 classes are listed first.
@@ -331,7 +346,7 @@ Legend: **In** = inputs, **Out** = outputs, **By** = responsible component, **De
 
 **S16 Story leads** (a separate `story_leads` run; not part of the research run)
 - *Starts:* by a person, or automatically per D-21, only when the session is **ready for creative development** (§C1.4). It refuses otherwise, naming the failed rule.
-- *In:* the latest `ResearchResult` and its current statuses: supported claims, labelled disputed claims (D-02), accepted conflicts, gaps, entities, places. Only items usable for creative work (§C4.6, R7).
+- *In:* the latest **final** `ResearchResult` through `final_view()` (§C2.4): supported claims, labelled disputed claims (D-02), accepted conflicts, gaps, entities, places. Only items where `creative_use` is allowed (§C4.6) and R7 permits. Never proposals.
 - *Out:* Idea Lab concept proposals (existing Ideation contract) linked to claims, entities and places, each recording the `ResearchResult` version it used.
 - *By:* the Ideation agent (existing), with extended inputs.
 - *Val:* existing label rules, corrected (CR-05); no restricted material; rights status shown.
@@ -347,9 +362,13 @@ Legend: **In** = inputs, **Out** = outputs, **By** = responsible component, **De
 - *AC:* each rule has a test that triggers it.
 
 **R Assemble** (R-draft at the end of Phase 2; R-final at run end; refreshed on recompute)
-- *Out:* `ResearchResult` (§A2 output contract), versioned, stored in `research_results` (existing briefs readable through it), plus a brief built from it.
-- *Val:* the brief cites only evidence or claim ids in the result; strict gap form; the stored snapshot carries the highest visibility level of anything it cites (§C4.6).
-- *AC:* the R-draft brief is labelled draft; after review changes, the brief shows current statuses (RA-08); a reader without access to a cited item sees it redacted.
+- *Out:* `ResearchResult` (§A2 output contract), versioned, stored in `research_results` (existing briefs readable through it), plus a brief built from it. Each version records whether it is `draft` or `final`.
+- *Val:* citation rules in §C2.4. R-draft may cite `P` and `E` ids; R-final only `E` and `C` ids. Strict gap form. Snapshots are filtered by the reader's permissions at read time (§C4.6).
+- *AC:*
+  - an R-draft sentence citing a pending proposal shows the "unreviewed — not evidence" label;
+  - R-final contains no `P` citation (test);
+  - after review changes, the brief shows current statuses (RA-08);
+  - a reader without `view` on a cited item sees it redacted.
 
 ### C2.3 Recovery, concurrency and duplicate safety
 
@@ -416,6 +435,34 @@ A claim proposal with new basis evidence therefore has a new fingerprint and *ca
 4. The same quote proposed in two sessions creates one evidence record and two capture rows.
 5. "Not" or a changed digit or matra in a quote produces a different key.
 6. Two different claims with identical text in one session can both exist.
+
+### C2.4 Citation classes: drafts versus verified output
+
+| Class | Id form | What it is | May be cited by |
+|---|---|---|---|
+| **Proposal** | `P<id>` | A pending (unreviewed) agent proposal: a quote, claim, conflict or note. **Not evidence** | R-draft only, and the review inbox |
+| **Evidence** | `E<id>` | An approved evidence record (exact span, locator) | R-draft, R-final, Copilot, Writer, dossier, Idea Lab, grade, coverage |
+| **Claim** | `C<id>` | A claim, always shown with its current status | R-final, Copilot, Writer (supported only), dossier (by status), Idea Lab (per its rules) |
+
+**Rules:**
+1. **R-draft:**
+   - may cite `P` and `E`;
+   - every `P` citation renders with the label "Unreviewed proposal — not evidence";
+   - the brief carries the banner "Draft: cites unreviewed proposals".
+   - Today's Deep research briefs cite quote proposals (`[Q<proposal id>]`), which are `P` citations. Existing briefs are shown under this rule.
+2. **R-final:**
+   - cites only `E` and `C`;
+   - a sentence whose only citations are `P` ids is removed, or turned into a strict-form gap ("Not found in the reviewed sources…");
+   - a sentence citing a rejected proposal is removed.
+3. **Refresh:**
+   - when a cited proposal is approved, the refresh replaces `P<id>` with the resulting `E`/`C` id (from `agent_proposals.result_ref`);
+   - when rejected, the sentence is marked "withdrawn: quote rejected" in drafts and removed from finals.
+4. **Typed references in code:** `ProposalRef` and `RecordRef` are distinct types. The Writer, story leads, dossier, Copilot grounding, evidence grade, coverage counts and exports accept only `RecordRef`. Passing a `ProposalRef` raises `RuleViolation`. `ResearchResult` exposes `final_view()`, which contains no proposal content, and downstream modules read only that.
+5. **Counts:** coverage reports approved evidence and pending proposals as separate numbers, never added together.
+
+**AC:**
+- type-level tests: each downstream service refuses a `ProposalRef`;
+- an R-final rendered from a draft that cited three proposals (one approved, one rejected, one pending) contains one `E` citation and no `P` citations.
 
 ---
 
@@ -585,23 +632,49 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 - Accepted conflict groups the claim belongs to.
 - The claim type.
 
+**Tier ranks** (lower is stronger):
+
+| Rank | Tiers | Eligible to support? |
+|---|---|---|
+| 1 | tier_1 | Yes |
+| 2 | tier_2, **project** | Yes. Project sources (team-recorded interviews, field notes) rank with tier_2: real evidence, but not independently published. They can never satisfy "tier_1 present" |
+| 3 | tier_3 | No (discovery) |
+| 4 | unverified, unassigned | No |
+
 **Algorithm:**
-1. **Groups.** Union-find over the sources of *supports* links, joining sources with a confirmed dependency. Each group is one independent line of support. Unconfirmed possible copies and shared authors do **not** join groups; they set the flags `POSSIBLE_COPY` and `SHARED_AUTHOR`.
-2. **Eligibility.** A group is *eligible* if its best source tier is tier_1, tier_2 or project, and its best evidence isn't held back by R5 (`TRANSLATION_UNREVIEWED`). Tier_3, unverified and unassigned groups are *discovery groups* (`DISCOVERY_ONLY` if all groups are such).
-3. **Group attributes.** Best tier, and best directness (first_hand_or_contemporary beats later_account beats compilation beats unknown).
-4. **Contradiction.** `CONTRADICTION_UNRESOLVED` is set if (a) the claim is in an accepted conflict group with no editorial resolution, or (b) any *contradicts* link comes from an eligible group whose best tier is at least as good as the claim's best supporting tier. (c) Otherwise, a *contradicts* link from an eligible group with a weaker best tier sets `CONTRADICTION_WEAKER_TIER`. Contradictions from discovery groups only set `CONTRADICTION_WEAK`. Both are always shown.
-5. **Grade.** The first rule that matches:
+1. **Evidence eligibility** (per evidence item, not per source). An item linked by *supports* is eligible if all of these hold:
+   - its source's rank ≤ 2;
+   - it isn't held back by R5 (non-English with no human translation or verifier confirmation);
+   - it isn't quarantined;
+   - the viewer has `view` on it.
+
+   The grade is **computed per viewer** (D-31), so hidden evidence never shows through a grade.
+2. **Groups.** Union-find over the sources of *all* supporting items, joining sources with a confirmed dependency (`derived_from`, `repeats`, `same_original`). Each group is one independent line of support. Unconfirmed possible copies and shared normalised authors **don't** join groups; they set `POSSIBLE_COPY` and `SHARED_AUTHOR` on the groups involved.
+3. **Group attributes** come from **eligible items only**:
+   - a group is eligible if it has ≥ 1 eligible item;
+   - its `best_rank` is the lowest rank among its eligible items;
+   - its `best_directness` is the best directness among them (first_hand_or_contemporary, then later_account, compilation, unknown).
+   - A group whose only tier_1 item is held back by R5 takes the rank of its next eligible item.
+4. **Support level:** `S` = the lowest `best_rank` over eligible supporting groups.
+5. **Contradiction groups:** built the same way from *contradicts* items, with eligibility computed per item. For each contradicting group:
+   - *eligible* and `best_rank ≤ S` (as strong or stronger) → `CONTRADICTION_UNRESOLVED`;
+   - *eligible* and `best_rank > S` (weaker) → `CONTRADICTION_WEAKER_TIER`;
+   - not eligible → `CONTRADICTION_WEAK`.
+   - If the same dependency group both supports and contradicts the claim → `SELF_INCONSISTENT_SOURCE`, treated as `CONTRADICTION_UNRESOLVED`.
+6. **Editorial resolution.** If an editor has decided an accepted conflict group with the claim's position *upheld* (with a rationale), then `CONTRADICTION_UNRESOLVED` from that group becomes `CONTRADICTION_ADDRESSED`. An accepted conflict group with no decision is `CONTRADICTION_UNRESOLVED`.
+7. **Grade.** The first row that matches:
 
 | Grade | Condition |
 |---|---|
-| **Insufficient** | No eligible group, or `CONTRADICTION_UNRESOLVED` |
-| **Strong** | ≥ 2 eligible groups; ≥ 1 group tier_1; ≥ 1 group first_hand_or_contemporary; no `POSSIBLE_COPY`, `SHARED_AUTHOR` or `CONTRADICTION_WEAKER_TIER` |
-| **Moderate** | ≥ 2 eligible groups (any tier ≤ tier_2, or Strong blocked only by a flag), **or** exactly 1 eligible group that is tier_1 and first_hand_or_contemporary |
+| **Insufficient** | No eligible supporting group, or any `CONTRADICTION_UNRESOLVED` |
+| **Strong** | ≥ 2 eligible groups; S = 1; ≥ 1 eligible group with best_directness first_hand_or_contemporary; none of `POSSIBLE_COPY`, `SHARED_AUTHOR`, `CONTRADICTION_WEAKER_TIER`, `CONTRADICTION_ADDRESSED` |
+| **Moderate** | ≥ 2 eligible groups (Strong not met), **or** exactly 1 eligible group with best_rank 1 and best_directness first_hand_or_contemporary |
 | **Limited** | Anything else with ≥ 1 eligible group |
 
-6. **Claim types `oral_account` and `tradition`:** the grade is labelled **"grade of attribution"**. It measures how well the *account* is documented, never whether the events happened.
-7. **Partial support:** `partially_supports` links never count toward groups; they add `PARTIAL_SUPPORT_ONLY` when they are the only support.
-8. **Output:** {grade, reason_codes[]}, for example `[GROUPS_2, TIER1_PRESENT, CONTEMPORARY_PRESENT]`, each shown as a plain sentence.
+8. **Claim types `oral_account` and `tradition`:** the grade is labelled "grade of attribution": it measures how well the account is documented. A `factual` claim whose eligible support is only oral or community evidence gets `ORAL_ONLY_FACTUAL` (R4 blocks verifying it as factual).
+9. **Partial support:** `partially_supports` items never form groups; `PARTIAL_SUPPORT_ONLY` is set when they are the only support.
+10. **Other reason codes:** `UNASSIGNED_SOURCE` (a supporting source needs classification), `TRANSLATION_UNREVIEWED`, `DISCOVERY_ONLY`, plus the positive codes `GROUPS_n`, `TIER1_PRESENT`, `CONTEMPORARY_PRESENT`, `TIER1_CONTEMPORARY_SINGLE` and `ATTRIBUTION_GRADE`.
+11. **Output:** {grade, reason_codes[] sorted}, each code shown as a plain sentence.
 
 **Worked examples:**
 
@@ -611,10 +684,23 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 | 2 | Two newspaper reports support; one is confirmed `repeats` of the other | 1 eligible (tier_1, contemporary) | **Moderate** | GROUPS_1, TIER1_CONTEMPORARY_SINGLE |
 | 3 | Same as 2, but the copy is unconfirmed (only suspected) | 2 eligible, flag POSSIBLE_COPY | **Moderate** (Strong blocked) | GROUPS_2, POSSIBLE_COPY |
 | 4 | Wikipedia and a blog support | 0 eligible | **Insufficient** | DISCOVERY_ONLY |
-| 5 | A gazetteer (tier_1) supports; a scholarly article (tier_2) contradicts | 1 eligible; contradiction from a weaker tier (tier_2) than the support (tier_1) | **Moderate** (a contradiction is shown) | TIER1_CONTEMPORARY_SINGLE, CONTRADICTION_WEAKER_TIER |
-| 6 | Same as 5, but the editor accepted a conflict group on it | — | **Insufficient** | CONTRADICTION_UNRESOLVED |
+| 5 | A gazetteer (tier_1, contemporary) supports; a scholarly article (tier_2) contradicts | 1 eligible; S = 1; contradiction rank 2 > 1 | **Moderate** (a contradiction is shown) | TIER1_CONTEMPORARY_SINGLE, CONTRADICTION_WEAKER_TIER |
+| 6 | Same as 5, but the editor accepted a conflict group on it without deciding it | — | **Insufficient** | CONTRADICTION_UNRESOLVED |
 | 7 | Two oral history interviews (project tier) recorded independently support an `oral_account` claim | 2 eligible | **Moderate**, labelled "grade of attribution" | GROUPS_2, ATTRIBUTION_GRADE |
 | 8 | One Marathi letter (tier_1), with no human translation and no confirmation | 0 eligible | **Insufficient** | TRANSLATION_UNREVIEWED |
+
+**Edge cases:**
+
+| # | Situation | Evaluation | Grade | Reasons |
+|---|---|---|---|---|
+| 9 | Two independent team interviews (project) support a `factual` claim | 2 eligible groups, S = 2 | **Moderate** | GROUPS_2, ORAL_ONLY_FACTUAL |
+| 10 | One group: a Marathi original (tier_1, R5-held) plus its English translation published by a scholar (tier_2, confirmed `derived_from`) | Group eligible through the tier_2 item; best_rank 2 | **Limited** | GROUPS_1, TRANSLATION_UNREVIEWED |
+| 11 | Support from a tier_2 book; contradiction from a team interview (project, rank 2) | S = 2; contradiction rank 2 ≤ 2 | **Insufficient** | CONTRADICTION_UNRESOLVED |
+| 12 | Support from an unassigned source and one tier_2 article | 1 eligible group | **Limited** | GROUPS_1, UNASSIGNED_SOURCE |
+| 13 | The same report both supports and contradicts the claim (different passages) | Self-inconsistent | **Insufficient** | SELF_INCONSISTENT_SOURCE, CONTRADICTION_UNRESOLVED |
+| 14 | Two eligible groups (tier_1 contemporary, tier_2); tier_1 contradiction in a conflict group the editor decided as upheld | Resolution applies | **Moderate** | GROUPS_2, TIER1_PRESENT, CONTEMPORARY_PRESENT, CONTRADICTION_ADDRESSED |
+| 15 | Example 1, but the viewer can't see the NAI file (restricted) | Computed on visible evidence only: 1 eligible group (tier_2, later) | **Limited** for this viewer; **Strong** for a granted viewer | GROUPS_1 |
+| 16 | Wikipedia contradicts a claim supported by two tier_1 contemporary groups | Contradiction not eligible | **Strong** | GROUPS_2, TIER1_PRESENT, CONTEMPORARY_PRESENT, CONTRADICTION_WEAK |
 
 **Limitations** (shown in the UI's help text):
 - It is only as good as the tier, class and dependency records. Wrong labels give wrong grades.
@@ -624,8 +710,9 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 - Oral and tradition grades measure attribution only.
 - It never changes a status or the editor's confidence.
 
-**AC:**
-- Table-driven unit tests cover each example and each rule branch.
+**AC** (proposed tests):
+- Table-driven tests for examples 1–16 and every branch of steps 1–10.
+- Property tests: shuffling inputs never changes the output; adding a source joined by a confirmed dependency never raises the grade; making a supporting item ineligible never raises the grade.
 - Shuffling the input order doesn't change the output.
 - Every grade has ≥ 1 reason code.
 
@@ -636,52 +723,92 @@ Each rule is enforced in `evidence_service` and covered by a test. R2–R7 apply
 - Every interface labels it: "Translation (machine) — not evidence". The Copilot, brief, Writer and dossier cite the original evidence id and may show the translation beside it, labelled.
 - Search indexes both the original and the translation; matches through translation are labelled.
 
-### C4.6 Restricted knowledge, consent and commercial rights: end-to-end enforcement
+### C4.6 Restricted knowledge, consent and rights: permissions and enforcement
 
-**Fields**, on sources, documents, evidence, entities, context notes and media:
+**Inputs** (fields on sources, documents, evidence, entities, context notes and media):
 
 | Field | Values |
 |---|---|
 | `access_level` | open, team (default), restricted (named people or roles via `access_grants`), sacred_or_secret (named people only) |
-| `consent_status` (community and oral material) | not_required, obtained, pending, refused, withdrawn; with `consent_records` (who gave it, for whom, scope, date, document, expiry) |
-| `consent_scope` | Which uses are allowed: view, ai_processing, external_search, publication, commercial |
+| `consent_status` (community and oral material) | not_required, obtained, pending, refused, withdrawn; with `consent_records` (who gave it, for whom, date, document, expiry, and allowed permissions) |
 | `usage_scope` | research_only, internal_team, publication, commercial |
-| `rights_status` | unknown, public_domain, licensed, permission_required, cleared, restricted; with holder, licence, territory, term, notes |
+| `rights_status` | unknown, public_domain, licensed, permission_required, cleared, restricted; with holder, licence (including whether commercial use is covered), territory, term |
+| Project privacy | From D-05, when delivered |
 
-**Effective level.** Each record gets a stored, recomputed `effective_access` = the strictest of:
-- its own level;
-- its source and document;
-- its consent;
-- its project's privacy (D-05).
+**Six permissions**, each evaluated separately. Allowing one never implies another.
 
-Claims take the strictest of their linked evidence; snapshots (briefs, results, Copilot answers, dossier versions) take the strictest of what they cite. Recomputation runs in the same transaction as the change that causes it.
+| Permission | Allows | Default (no deny rule applies) |
+|---|---|---|
+| `view` | Seeing the record's content | Allowed for members with access to its project (all members until D-05); restricted needs a grant; sacred_or_secret needs a named grant |
+| `ai_processing` | Sending it to any model (prompts, embeddings) | Allowed unless community or oral material, which needs consent including ai_processing |
+| `external_search` | Using its terms (names, quotes) in queries to outside providers | Allowed unless access_level is restricted or sacred, or it's community material without that consent |
+| `creative_use` | Use in the Idea Lab, story leads and the Writer | Allowed for team or open material; community material needs consent |
+| `publication` | Inclusion in exports marked for publication | Needs `usage_scope` ≥ publication, rights not `permission_required` or `restricted`, and consent if community material |
+| `commercial_use` | Use in commercial deliverables | Needs `usage_scope` = commercial, rights `public_domain`, `cleared`, or `licensed` with commercial use covered, and consent if community material |
+
+**Evaluation**, `decide(actor, record, permission) → Allow | Deny(reason)`:
+1. **Deny rules first; any deny wins.**
+   - The person lacks `view` (for every permission).
+   - sacred_or_secret: denies every permission except `view` for named grantees, unless a consent record explicitly allows that permission.
+   - consent `pending`, `refused` or `withdrawn`: denies everything except `view` for grantees.
+   - rights `restricted`: denies publication and commercial use.
+   - quarantine.
+   - Deny on any record up the chain.
+2. **Chain:**
+   - A record's permission is the **AND** over itself and its ancestors (source → document → passage → evidence).
+   - A claim's is the AND over all its *supporting and contradicting* evidence, because the claim's text may reveal any of them.
+   - A snapshot's (brief, result, Copilot answer, dossier version) is the AND over everything it cites, judged item by item, so one denied item is redacted, not the whole snapshot.
+3. **Allow rules** (the defaults above) apply only if no deny rule matched. With no rule at all, the answer is Deny.
+
+**Read-time enforcement.** Every read, prompt build, outbound query, export and creative use calls `decide` live, at the moment of use. Stored values are never trusted as an *allow*.
+
+**Stored search filters** (for speed only):
+- Each record carries `perm_flags` (one bit per permission, for the default team audience) and `perm_scope` (project id and grant ids).
+- Search and `nearest()` pre-filter on them in SQL, *before* ranking and counting, then call `decide` on every returned item, fetching more if items drop out.
+- The flags are **conservative**: a stale or uncertain flag is stored as *deny* (`perm_stale = true` means deny for everything except `view`, which is decided live).
+
+**Recomputation:**
+- A change to any input (grant, access level, consent, rights, evidence link, project membership) recomputes the flags of the directly affected records in the same transaction.
+- It marks their descendants `perm_stale` in the same transaction, and queues a propagation job that recomputes them.
+
+**Immediate consent withdrawal.** In one transaction:
+1. The consent record is set to withdrawn.
+2. The flags on the records it covers are cleared to deny.
+3. Their descendants are marked stale.
+4. `permission_epoch` is incremented.
+
+Then:
+- Running jobs call `decide` again before each model call, outbound query and applied write (fenced, §C2.3), so in-flight work drops the item at its next step.
+- Queued work re-checks on start.
+- Exports in progress abort.
+- Vectors are excluded at once by the cleared flags and deleted by a follow-up job.
+- Snapshots are redacted at read.
+- Claims supported by the withdrawn material return to `pending_review`; ideas and dossier sections citing it are flagged.
+- Text already shown to someone (for example a Copilot answer already streamed) can't be recalled; the event is logged with who saw it.
+- Nothing is deleted except vectors.
 
 **Enforcement points:**
 
 | Layer | Rule | Today |
 |---|---|---|
-| **Services (primary)** | One module, `visibility`, gives `visible(actor, query)` and `can_use(actor, record, purpose)`. Every read function must use it; a registry test fails if a public read function doesn't (like today's `@requires` registry test). Reads gain the actor checks they lack today (SR-05) | Missing |
-| **Row-level security** | Stays as it is: switched on with no policies, so Supabase's public roles get nothing (a backstop). It doesn't protect against the API's own connection (SR-15). Real row policies need a non-owner database role for the API (D-26) | Partial (deny-all only) |
-| **Keyword search** | Filtered by `visible()` inside the SQL, *before* ranking and counting | Missing |
-| **Embeddings** | `embeddings` rows carry `effective_access` and project. `nearest()` filters in SQL before ranking. Records whose consent scope excludes `ai_processing`, and all sacred_or_secret records, are **never embedded**; consent withdrawal deletes their vectors | Missing |
-| **AI prompts** | `llm_service` accepts records only through a context builder that calls `can_use(actor, record, "ai_processing")`. The Copilot retrieves as the asking person, so a viewer can't learn restricted content through an answer | Missing |
-| **Agent timelines** | `agent_steps` store tool results (truncated). Timeline reads redact items the viewer can't see | Missing |
-| **Stored snapshots** | Briefs, results, Copilot history and dossier versions store cited ids with the text. At read time, items the reader can't see are redacted, and the snapshot's `effective_access` is re-checked | Missing |
-| **Caches** | Web pages fetch per person with their token. User-specific requests must not use shared caching (verify every fetch is uncached: Unknown, U-09). There is no server-side shared result cache, and none is to be added for restricted data. The evaluation judgement cache uses evaluation data only | Unknown |
-| **Jobs** | Job parameters hold ids only, never content. Jobs act as their person, with role and grants re-read at each step. System jobs (indexing) run as owner but still apply the `ai_processing` rule | Partial |
-| **Outbound queries** | S4 and S5 never send restricted or sacred terms (entity names, quotes) to external providers unless `consent_scope` includes `external_search` | Missing |
-| **Modules** | Idea Lab, Writer and story leads use only records whose `usage_scope` and `consent_scope` allow creative and publication use. Discovery doesn't read restricted records | Missing |
-| **Exports** | Dossier downloads include only records allowed for the export's purpose (internal or publication). Excluded items show a redaction notice; each export is audited | Missing |
-| **Audit** | Reads of restricted or sacred records are logged | Missing |
-| **Withdrawal** | Consent withdrawn → recompute effective access → delete vectors → claims to `pending_review` → ideas and dossier sections flagged → snapshots redacted at read. Nothing is deleted except vectors | Missing |
+| Services (primary) | All reads use `visibility.visible()` and `decide()`; a registry test fails if a public read function doesn't (like today's `@requires` registry test). Reads gain the actor checks they lack today (SR-05) | Missing |
+| Row-level security | Switched on with no policies: Supabase's public roles get nothing (a backstop). **Not application privacy** (SR-15, boundary B-1). Row policies would need a non-owner API role (D-26) | Partial (deny-all only) |
+| Keyword search and embeddings | SQL pre-filter on `perm_flags`/`perm_scope`, then `decide` per item. No embedding without `ai_processing`; sacred material is never embedded | Missing |
+| AI prompts | `llm_service` accepts records only from a context builder calling `decide(…, ai_processing)`. The Copilot retrieves as the asking person | Missing |
+| Outbound queries | S4 and S5 build queries only from terms whose source record allows `external_search` | Missing |
+| Agent timelines and snapshots | Redacted at read with `decide(…, view)` | Missing |
+| Caches | User-specific web requests must not use shared caching (to verify, U-09). No shared server-side cache for permission-controlled content | Unknown |
+| Jobs | Parameters hold ids only. Permissions are re-checked before each step and before each model call. System jobs (indexing) apply `ai_processing` | Partial |
+| Creative modules | Idea Lab, story leads and Writer require `creative_use` | Missing |
+| Exports | Each export declares its purpose (internal, publication, commercial). Items failing `publication` or `commercial_use` are redacted with a notice; the export is audited | Missing |
+| Audit | Reads of restricted and sacred records are logged | Missing |
 
 **Canary acceptance test** (proposed):
-1. Create a restricted evidence item, and a sacred one, each containing a unique marker string.
-2. As a member without grants, call every API endpoint, run search, the Copilot (with the fake model capturing the prompt), indexing (capturing the embedding input), the dossier export, the agent timeline and the brief.
-3. **The marker must appear nowhere.**
-4. As a granted member, it appears only where the consent scope allows.
+1. Create restricted and sacred records, and community records with partial consent (for example view plus ai_processing only), each with unique marker strings.
+2. For every permission and every path (all API endpoints, search, embeddings input, Copilot prompt via the fake model, outbound query log, timeline, briefs, exports by purpose, Idea Lab, Writer), assert that markers appear **only** where `decide` allows.
+3. Withdraw consent mid-run and assert the next model call and the next query exclude the marker.
 
-**Policy prerequisite:** D-15 (community knowledge policy) is approved before any oral history capture.
+**Prerequisites:** D-15 policy approved, and boundary B-3 met (§C8.1), before any restricted community capture.
 
 ---
 
@@ -698,11 +825,12 @@ One database and one record spine (§C3.1). **Modules are workflows and views ov
 | **Geographic Research** | `entity_locations`, `claim_entities`, evidence | Locations (`entity_service`) | Location proposals from evidence | Map filter for the Library, Studio and Dossier; region-aware routing (S4) |
 | **Video Intelligence** | Documents of video and audio type, timestamp chunks | Same `documents` and `document_chunks` (timestamp locator, existing `LocatorType.TIMESTAMP`), plus transcript fields | Evidence (timestamped quotes) through the same S9 path | Evidence Centre; Dossier citations with timecodes; rights fields |
 | **Knowledge Library** | Everything (search), entity pages, timeline | — (read-only) | — | Links back to the owning session and entity |
-| **Idea Lab** | Verified claims (plus labelled disputed, D-02) usable for creative work (§C4.6), entities, places, conflicts, gaps, rights; story leads run (S16) only when creative-ready | Ideas (`idea_service`) | Concepts (Ideation) | Projects (development), Dossier (creative section) |
+| **Idea Lab** | Verified claims (plus labelled disputed, D-02) where `creative_use` is allowed (§C4.6), read through `final_view()` (§C2.4), entities, places, conflicts, gaps, rights; story leads run (S16) only when creative-ready | Ideas (`idea_service`) | Concepts (Ideation) | Projects (development), Dossier (creative section) |
 | **Projects** | Sessions, ideas, entities used | Projects (`project_service`) | — | Groups sessions and ideas; per-project access (D-05) |
 | **Dossier** | Claims by status, evidence, conflicts, entities, timeline, rights | Dossiers (`dossier_service`), sections via the Writer | Sections | Export (CF-11) |
 
 **Integration rules:**
+0. Modules other than the review inbox read research output only through `ResearchResult.final_view()` and typed `RecordRef`s. Proposals are never treated as evidence (§C2.4).
 1. One identity per real-world record. Entities, sources and claims are referenced by id, never copied between modules.
 2. All writes go through services with permission checks (existing rule 2).
 3. **Hand-offs:** a "next step" record (on the session) is created when an event happens:
@@ -788,7 +916,7 @@ Numbers are assigned at build time; all are additive.
 | M7 | P1 | `research_results` (versioned; existing briefs readable through it); `eval_judgements` | Existing briefs unchanged |
 | M8 | P2 | Evidence quality fields, `language`, `script`; `evidence_translations`; claim types `official_account`, `oral_account`, `tradition`; `conflict_groups` | `language` = `und`, then detected by a job; existing claim types unchanged |
 | M9 | P2 | `document_chunks.ocr_confidence`; OCR job fields | Null = not OCR |
-| M10 | P3 | Governance: `access_level`, `effective_access`, `access_grants`, `consent_status`, `consent_scope`, `consent_records`, `usage_scope`, `rights_status` on the records in §C4.6; `embeddings.effective_access`; `context_notes`; `claims.event_date`; `research_tasks` access-task columns | Defaults: access `team`, consent `not_required`, rights `unknown`, so visibility for every existing record is unchanged |
+| M10 | P3 | Governance: `access_level`, `access_grants`, `consent_status`, `consent_records` (with allowed permissions), `usage_scope`, `rights_status`, `perm_flags`, `perm_scope`, `perm_stale`, `permission_epoch` on the records in §C4.6; the same filter columns on `embeddings`; `context_notes`; `claims.event_date`; `research_tasks` access-task columns | Defaults: access `team`, consent `not_required`, rights `unknown`. Flags are computed from those defaults, so visibility is unchanged for every existing record; publication and commercial use are denied until rights are recorded, which is the safe default |
 | M11 | P4 | `document_chunks.start_ms`, `end_ms`, speaker; media fields on `documents` | Null |
 
 **The order matters:**
@@ -809,12 +937,41 @@ Numbers are assigned at build time; all are additive.
 
 | Phase | Contents (in order) | Entry conditions | Exit criteria (proposed tests and checks) |
 |---|---|---|---|
-| **P0 — Trust, safety and operations** | **Safeguards:** CR-01 to CR-04; RA-06 per D-01. **Operations:** SR-01 logging and redaction; SR-02 row-level security (M1); SR-14 job fencing (M2); SR-04 Postgres CI. **Abuse and cost:** per-person rate limits on AI-starting endpoints and uploads (D-28); per-person share of the daily AI budget; cost cap counting every provider (SR-07); budget warning at 80%. **Uploads:** size limit checked from `Content-Length` and while streaming, before parsing (SR-11). **Configuration:** production refuses to start without `SUPABASE_URL`, `FILE_STORAGE=supabase` and its secret key, `API_CORS_ORIGINS` and `CRON_SECRET` (SR-03); `ops.check` reports each. **Backup and rollback:** before each migration, back up and verify (`ops.backup`, or Supabase's own backups if the plan includes them: U-08); preview with `alembic upgrade head --sql`; apply; `ops.check`. Code rollback = redeploy the previous version (the database stays ahead, which is supported). Database rollback = restore from the backup, not downgrade, unless the migration is metadata-only (M1). UX-07; `CLAUDE.md` refresh; review report for CR-01-affected claims | D-01, D-28; U-03 and U-08 confirmed | §B11 regression tests plus the new P0 tests pass on SQLite and Postgres; row-level security check passes on Supabase; a stale-lease test can't overwrite a job; an oversized upload is refused before parsing; production start fails on missing configuration; a backup is restored once as a rehearsal |
+| **P0 — Trust, safety and operations** | **Safeguards:** CR-01 to CR-04; RA-06 per D-01. **Operations:** SR-01 logging and redaction; SR-02 row-level security (M1); SR-14 job fencing (M2); SR-04 Postgres CI. **Abuse and cost:** per-person rate limits on AI-starting endpoints and uploads (D-28); per-person share of the daily AI budget (configurable, §C8.2); cost cap counting every provider (SR-07); budget warning at 80%. **Uploads:** size limit checked from `Content-Length` and while streaming, before parsing (SR-11). **Configuration:** production refuses to start without `SUPABASE_URL`, `FILE_STORAGE=supabase` and its secret key, `API_CORS_ORIGINS` and `CRON_SECRET` (SR-03); `ops.check` reports each. **Backup and rollback:** before each migration, back up and verify (`ops.backup`, or Supabase's own backups if the plan includes them: U-08); preview with `alembic upgrade head --sql`; apply; `ops.check`. Code rollback = redeploy the previous version (the database stays ahead, which is supported). Database rollback = restore from the backup, not downgrade, unless the migration is metadata-only (M1). UX-07; `CLAUDE.md` refresh; review report for CR-01-affected claims. **Estimate: provisional**, about 2–3 weeks of build, excluding the blocker checks; to be re-estimated once U-03, U-07, U-08 and U-10 are cleared | D-01, D-28; blockers U-03, U-07, U-08, U-10 cleared (§C9.3) | §B11 regression tests plus the new P0 tests pass on SQLite and Postgres; row-level security check passes on Supabase; a stale-lease test can't overwrite a job; an oversized upload is refused before parsing; production start fails on missing configuration; a backup is restored once as a rehearsal |
 | **P1 — Foundations** | Separate worker (D-08); M3, M4 (pipeline steps, keys, captures); `visibility` module with all reads routed through it (levels all `team`); model policy and Gemini schema checks; gold set and **baseline**; M5 source fields; M6 entities and resolver (S2), with §C3.6 visibility; M7 results; pipeline Phases 1–2 (S1–S9, R-draft) plus recompute; depth profiles | P0 done; D-07, D-08, D-09, D-16, D-19, D-20, D-24; expert panel engaged | Baseline recorded; the §C2.3 fault-injection tests pass; S1–S9 contracts' AC pass; no regression on the hard gates |
 | **P2 — Sources and analysis** | Feasibility spikes per source class; polite fetcher; adapters in order of confirmed feasibility; OCR; M8, M9; Phase 3 (S10–S14, S17, R-final); "analyse new evidence" runs; rules R2, R3, R5; evidence grade (§C4.4) | P1 exit; D-03, D-04, D-10, D-11, D-22, D-23; spikes passed | Benchmark P2 targets met; grade tests pass; rules tested |
 | **P3 — Governance, knowledge, geography, culture** | M10 and the community knowledge policy (**before** any capture); §C4.6 enforcement with the canary test; S15; rules R4, R6, R7; Geographic Research; timeline; connections; entity pages; Cultural Intelligence v1; access and field tasks; hand-offs; Discovery → session; story leads (S16) as a separate run | P2 exit; D-13, D-15, D-21, D-25, D-26 decided | Canary test passes; question-to-idea journey without retyping; cultural-context target met |
 | **P4 — Media and production** | Video Intelligence (M11; transcription per D-12); image and audio evidence; film, music and newspaper sources (D-18); rights workflow (D-14); ideas → projects; export (CF-11); Cultural Intelligence v2 | P3 exit; D-12, D-14, D-18 | Timestamped quotes verified; rights shown on all media in dossiers and ideas; canary test extended to media |
-| **Alongside** | SR-05 (per D-05, through the `visibility` module), SR-06 beyond P0 limits, SR-08 to SR-13, UX items | — | — |
+| **Alongside** | SR-06 beyond P0 limits, SR-08 to SR-13, UX items. (SR-05 and D-05 are tied to boundary B-2, §C8.1) | — | — |
+
+### C8.1 Release boundaries (hard gates)
+
+| Boundary | Statement | What is not allowed until it is met | Evidence that it is met |
+|---|---|---|---|
+| **B-1** (after P0) | Row-level security from P0 is a **backstop for Supabase's public roles only**. It is **not** application privacy: every member can still see every session and document (SR-05) | Describing the product as having private projects, or onboarding anyone who shouldn't see all workspace content | Row-level security check passes; documentation says so |
+| **B-2** (P1 `visibility` module, plus per-project privacy per D-05) | All reads go through `visibility` and `decide`. Project isolation works | **Private projects and external collaborators.** No external collaborator accounts, and no project marked private, before B-2 | Registry test (every public read function uses `visibility`); project-isolation tests across API, search, Copilot, exports and timelines |
+| **B-3** (P3 governance) | M10, the six permissions, the D-15 policy and the canary test (§C4.6) are all in place | **Capturing restricted, sacred or consent-dependent community knowledge** (oral histories, community materials). Before B-3 there is no technical way to restrict such material, so the team doesn't upload it (a process control, stated on the upload form) | Canary test passes; D-15 approved; consent records working |
+
+### C8.2 Daily AI budget share (configurable)
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `AI_USER_DAILY_SHARE` | Fraction of the workspace's daily AI budget one person may use | 0.40 (allowed 0.05–1.0) |
+| `AI_SHARED_RESERVE` | Fraction of the daily budget kept free for others before anyone may borrow beyond their share | 0.25 |
+| Per-person override | An **owner** may set any person's share (0.05–1.0), with a reason and an optional expiry; audited | None |
+
+**Rule**, checked before each AI call alongside the existing workspace cap:
+- A call is allowed if the workspace cap isn't exceeded, **and** either:
+  - (a) the person's usage today is below their share; or
+  - (b) the workspace's unused budget today is at least `AI_SHARED_RESERVE` × the cap. This is borrowing unused capacity, recorded in the usage log.
+- Borrowing stops as soon as the remaining budget falls to the reserve, so a single person can't drain the day.
+- Budget counts every provider, including fallback (SR-07).
+- The check reads totals and then calls, so small overshoots under concurrency are possible (existing behaviour, low).
+
+**AC** (proposed tests):
+- a person at their share is refused while the reserve is reached, and allowed while unused capacity is above it;
+- an owner override changes the limit and is audited;
+- fallback-provider usage counts.
 
 **Critical path:** P0 → worker, fencing, keys and steps → `visibility` module → entities → Phases 1–2 → baseline-confirmed improvements → providers → Phase 3 → governance before any restricted capture.
 
@@ -828,13 +985,15 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 
 | # | Item | Status |
 |---|---|---|
-| AP-1 | Part C version 3.1 as the implementation blueprint | Awaiting approval |
+| AP-1 | Part C version 3.2 as the implementation blueprint | Awaiting approval |
 | AP-2 | P0 scope as extended in version 3.1 (§C8) | Awaiting approval |
 | AP-3 | Source fields (§C4.1a), governance rules R1–R7 and the evidence grade algorithm (§C4.4) | Awaiting approval |
 | AP-4 | Entity identity and visibility rules: no auto-merge; scoped knowledge (§C3.3, §C3.6) | Awaiting approval |
 | AP-5 | Evaluation process, expert time and evaluation token budget (§C6) | Awaiting approval |
 | AP-6 | Run lifecycle, readiness definitions and recovery design (§C1.2, §C1.4, §C2.3) | Awaiting approval |
-| AP-7 | Restricted-knowledge enforcement design and canary test (§C4.6) | Awaiting approval |
+| AP-7 | Six-permission model, deny-first evaluation, read-time enforcement, withdrawal behaviour and canary test (§C4.6) | Awaiting approval |
+| AP-8 | Release boundaries B-1 to B-3 as hard gates (§C8.1) | Awaiting approval |
+| AP-9 | Citation classes: drafts may cite proposals; finals and downstream modules may not (§C2.4) | Awaiting approval |
 
 ### C9.2 Decisions
 
@@ -865,23 +1024,27 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 | D-23 | Rule R5 | Adopt, with the verifier's confirmation recorded | P2 |
 | D-24 | Expert panel | Name 2–3 domain researchers and a reviewer; approve hours | P1 |
 | D-25 | First states for regional sources | Three states from current projects | P3 |
-| **D-26** | Database role for the API | **Keep the owner connection now**, with all enforcement in services. Revisit a non-owner role with row policies together with D-05 (needs per-request identity in the connection, which is a larger change) | P3 |
-| **D-27** | Show that hidden records exist? | **No**: no counts or hints, to avoid inference | P1 |
-| **D-28** | P0 rate limits | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; no person above 40% of the daily AI budget. Adjust from usage data | P0 |
-| **D-29** | Waiting runs | Flag stale after 14 days; never auto-close; a person can close | P1 |
+| D-26 | Database role for the API | **Keep the owner connection now**, with all enforcement in services. Revisit a non-owner role with row policies together with D-05 (needs per-request identity in the connection, which is a larger change) | P3 |
+| D-27 | Show that hidden records exist? | **No**: no counts or hints, to avoid inference | P1 |
+| D-28 | P0 rate limits and budget share | **Start with:** AI-starting requests 30 per person per 10 minutes; uploads 20 per person per hour; one active run per person (existing) plus one per session; `AI_USER_DAILY_SHARE` 0.40 and `AI_SHARED_RESERVE` 0.25, with owner overrides (§C8.2). Adjust from usage data | P0 |
+| **D-30** | Rank of project sources | **Rank 2, with tier_2**: eligible support, never "tier_1 present" | P2 |
+| **D-31** | Evidence grade per viewer | **Yes**: computed on the evidence the viewer can see, so grades never leak hidden evidence | P2 |
+| D-29 | Waiting runs | Flag stale after 14 days; never auto-close; a person can close | P1 |
 
 ### C9.3 Implementation blockers
 
 | Blocker | Blocks | How to clear |
 |---|---|---|
 | D-01, D-28 | P0 | Your decision |
-| U-03: Render environment variables unknown | P0 configuration refusals (could stop production starting) | Check the Render dashboard; set missing values *before* deploying the refusals |
-| U-08: backup capability in production unknown (Supabase plan backups; nothing schedules `ops.backup`) | P0 migration procedure | Confirm the Supabase plan, or schedule `ops.backup` with off-site copies; rehearse one restore |
-| U-07: database role behind `DATABASE_URL` | Accuracy of §C4.6 (expected: owner) | One read-only check: `select current_user, rolbypassrls from pg_roles where rolname = current_user` |
+| **U-03:** Render environment variables unknown | P0 configuration refusals (could stop production starting) | Check the Render dashboard; set missing values *before* deploying the refusals |
+| **U-07:** database role behind `DATABASE_URL` | P0 row-level security migration and boundary B-1 | One read-only check: `select current_user, (select rolbypassrls from pg_roles where rolname = current_user)`. Expected: owner or bypass, which is consistent with production working while row-level security is already on for those tables (switched on by hand). If not, the P0 migration would need policies first, or it would lock the API out |
+| **U-08:** production backup capability unknown (Supabase plan; nothing schedules `ops.backup`) | P0 migration procedure | Confirm the plan's backups, or schedule `ops.backup` with off-site copies |
+| **U-10:** restore never rehearsed | P0 migrations | Restore one backup to a scratch database and run `ops.check` |
 | D-08 budget for the worker | P1 | Your decision |
 | D-24 expert panel | P1 exit (baseline) | Name the people and hours |
+| D-05 per-project privacy | Boundary B-2 (private projects, external collaborators) | Decide; build in P1 or alongside |
 | Feasibility spikes (U-06) | P2 adapters | Run in early P2 |
-| D-15 policy | Any oral history or community capture (P3) | Draft with the experts; approve |
+| D-15 policy, plus boundary B-3 | Any restricted community capture (P3) | Draft with the experts; approve; canary test |
 
 ### C9.4 Remaining contradictions to resolve
 
@@ -889,10 +1052,17 @@ The gold set (expert time) runs in parallel from the start of P1 and gates the e
 |---|---|---|
 | 1 | `CLAUDE.md`: "Idea Lab uses verified claims only" vs today's code and D-02 (disputed, labelled) | Decide D-02, then update `CLAUDE.md` (or the code) to match |
 | 2 | `CLAUDE.md`: "CI also runs the whole suite on PostgreSQL" vs CI (SQLite only, SR-04) | Fixed by P0 SR-04 |
-| 3 | `CLAUDE.md`: "Any new table on PostgreSQL needs row-level security" reads as protection, but it means deny-all to public roles only (SR-15) | Reword in the `CLAUDE.md` refresh: services enforce access; row-level security is a backstop |
+| 3 | `CLAUDE.md`: "Any new table on PostgreSQL needs row-level security" reads as protection, but it means deny-all to public roles only (SR-15) | Reword in the `CLAUDE.md` refresh: services enforce access; row-level security is a backstop (boundary B-1) |
 | 4 | `CLAUDE.md` rule 1 (agents only propose) vs Deep research auto-approval (RA-06) | D-01 |
 | 5 | `CLAUDE.md` layout and pyflakes command still list removed Streamlit files | P0 `CLAUDE.md` refresh |
 | 6 | `docs/DEPLOYMENT.md` presents `ops.backup` as the backup method, but nothing runs it in production | U-08 |
+| 7 | The Research Studio brief component labels every brief "Draft from unreviewed quotes" (hard-coded, RA-08), while §C2.4 distinguishes drafts and finals | Fixed when R-final ships (P2); until then the label stays, and it is accurate, because today's briefs are all drafts |
+
+Version 3.2 also resolves:
+- R-draft citations vs approved-only output (§C2.4);
+- the single access level vs separate permissions (§C4.6);
+- group-level vs item-level eligibility in the grade (§C4.4);
+- row-level security described as if it gave privacy (§C8.1).
 
 Version 3.1 also resolves these version 3 contradictions:
 - claims built from unreviewed evidence (now S10 uses approved evidence only, §C1.2);
@@ -905,9 +1075,9 @@ Version 3.1 also resolves these version 3 contradictions:
 
 | Phase | Verdict |
 |---|---|
-| **P0** | **Ready to implement** once AP-1 and AP-2 are approved, D-01 and D-28 are decided, and U-03 and U-08 are confirmed. Every item is small, specified and testable |
-| **P1** | **Specified and implementable** after AP-3 to AP-6 and decisions D-07, D-08, D-09, D-16, D-19, D-20, D-24, D-27, D-29. The expert panel is the long-lead item: start it now |
-| **P2** | **Not ready:** depends on feasibility spikes for India-first sources. The analysis design (Phase 3, grade, rules) is complete |
+| **P0** | **Specified; ready to start** once AP-1 and AP-2 are approved, D-01 and D-28 are decided, and blockers U-03, U-07, U-08 and U-10 are cleared. The estimate is provisional. Nothing here is production-ready until its tests are written and pass |
+| **P1** | **Specified and implementable** after AP-3 to AP-9 and decisions D-07, D-08, D-09, D-16, D-19, D-20, D-24, D-27, D-29. It delivers boundary B-2 only if D-05 is built with it. The expert panel is the long-lead item: start it now |
+| **P2** | **Not ready:** depends on feasibility spikes for India-first sources. The analysis design (Phase 3, grade, rules) is complete; D-30 and D-31 are needed |
 | **P3–P4** | **Design-complete, not build-ready:** depends on earlier phases and on D-12 to D-15, D-18, D-21, D-25, D-26 |
 
 The architecture is internally consistent as far as this review can establish. The remaining contradictions (§C9.4) are documentation or decision items, not design gaps.
