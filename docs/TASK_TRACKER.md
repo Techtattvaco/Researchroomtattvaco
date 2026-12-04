@@ -172,7 +172,35 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 | 5 (step 6) | Retire Streamlit: remove the "Classic app" link and the Streamlit code; switch off Streamlit Community Cloud | Complete in code (0.18.0); switching off the Streamlit Cloud app is an owner action | Full suite passes without Streamlit installed |
 | 6 | Search by meaning (pgvector), agent quality tracking, cost dashboard, CI checks on every pull request | Complete, live (search by meaning needs `EMBEDDINGS_PROVIDER=supabase` to switch on) | `web/e2e/insights.spec.ts`, `test_search_meaning.py` |
 | After 6 | Automatic open-access full texts: a registered source's free copy is found, downloaded safely and attached as a document | Complete, live | `test_fulltext.py`, `web/e2e/studio.spec.ts` |
-| After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | In review (branch `deep-research`); migration 0017 to apply before merging | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
+| After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | Complete, merged (PR #10) | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
+
+## Product audit (2026-12-04)
+
+Full findings, root causes and roadmap: `docs/PRODUCT_AUDIT.md`. The roadmap is awaiting approval; nothing below has started.
+
+| ID | Task | Priority | Status | Acceptance criteria |
+|---|---|---|---|---|
+| CR-01 | A contradicting link added to a supported claim returns it to review | P0 | Not started | Test: claim no longer supported; dossier lists it outside "verified" |
+| CR-02 | "Not found…" sentences can't carry uncited facts (Copilot and brief) | P0 | Not started | Bypass sentence removed in both; legitimate gap kept |
+| CR-03 | Minimum Analyst basis length; basis shown in review | P0 | Not started | One-word basis refused |
+| CR-04 | AI claim import checked in the service, by stored suggestion | P0 | Not started | Forged payload refused |
+| RA-06 | Deep research states that it accepts sources automatically (or pauses for approval, per D-01) | P0 | Not started | Panel and timeline say so |
+| SR-01 | Logging set up (redaction, JSON) | P0 | Not started | Secret in a log line is masked |
+| SR-02 | Row-level security on every table, by migration, checked by `ops.check` | P0 | Not started | Check passes on Supabase and a fresh database |
+| SR-03 | `FILE_STORAGE`, `SUPABASE_SECRET_KEY`, `API_CORS_ORIGINS` declared; production refuses local storage | P0 | Not started | Uploads survive a redeploy |
+| SR-04 | PostgreSQL test job in CI | P0 | Not started | CI runs the suite on Postgres |
+| RA-07 | Research quality benchmark (Scout and Deep research suites) | P1 | Not started | Baseline recorded in `eval_runs` |
+| P1–P4 | Research agent, source breadth, connections, extended modules | P1–P4 | Not started | See `docs/PRODUCT_AUDIT.md` §10–11 |
+
+Decisions needed (`docs/PRODUCT_AUDIT.md` §10):
+- **D-01:** Deep research: automatic source acceptance or a pause for approval.
+- **D-02:** Idea Lab: disputed claims allowed, or verified only.
+- **D-03:** paid web search.
+- **D-04:** email for Crossref and Unpaywall (CF-08).
+- **D-05:** per-project privacy (CF-15).
+- **D-06:** Cultural Intelligence, Video Intelligence and Geographic Research in scope.
+- **D-07:** AI model spend.
+- **D-08:** worker hosting.
 
 ## Original milestones
 

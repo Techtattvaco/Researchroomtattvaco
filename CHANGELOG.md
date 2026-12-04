@@ -2,6 +2,11 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — Product audit
+
+### Added
+- `docs/PRODUCT_AUDIT.md`: product audit and improvement blueprint (findings, root causes, roadmap and acceptance plan), for approval. The task tracker lists the P0 items and the open decisions. No code changes.
+
 ## [Unreleased] — Deep research
 
 ### Added
