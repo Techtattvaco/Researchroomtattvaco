@@ -1,22 +1,416 @@
-# Research Room — Product Audit and Improvement Blueprint
+# Research Room — Product Alignment Review and Codebase Audit
 
-**Date:** 2026-12-04 · **Code audited:** `main` at `c3e2f68` (after PR #10, Deep research) · **Status:** for approval. No code was changed for this audit.
+**Version 2 · 2026-12-04 · for approval.** No application code was changed for this review.
 
-**How to read the findings.** Each finding is marked:
-- **Verified**: confirmed by reading the code (file and line given).
-- **Suspected**: likely from the code, not yet confirmed by running it.
-- **Unknown**: needs data or access the audit didn't have.
+- **Part A (this revision):** measures Research Room against the full intended product: an AI-powered **cultural intelligence, research discovery, evidence management, knowledge and cinematic story-development platform**.
+- **Part B (version 1, below):** the codebase audit. It holds the verified findings (file and line) that Part A refers to by ID, for example `RA-01` or `CR-02`.
 
-Finding IDs (for example `RA-01`) are used in the roadmap (§10) and the task tracker.
+**Labels used throughout:**
 
-**Reference documents.** The repo doesn't contain the original product spec it cites ("spec §04", "§09.5" and so on); see U-01. The audit therefore used:
-- the vision as the repo states it (README, sign-in page): *"Discover the world. Understand its stories. Find the cinema within them"* and *"never confuse a compelling story with a verified historical fact"*;
-- `docs/AI_NATIVE_PHASE_0–6.md`, `docs/TASK_TRACKER.md` and `CLAUDE.md`;
-- for how a research agent *should* behave, the TattvaCo *AI Agent Intelligence, Research & Source Governance Specification* (section "AG-004 Research Agent"). That document was written for the sibling Tattava Copilot product, so it is used as a benchmark, not as a requirement.
+| Label | Meaning |
+|---|---|
+| **Current** | Exists in the code on `main` (`c3e2f68`) and works end to end. A screen existing isn't enough. |
+| **Partial** | Exists but incomplete, shallow or with verified defects. |
+| **Planned** | Recorded in the repo's own tracker or phase docs (for example CF-12 OCR), but not built. |
+| **Missing** | Required by the intended product; neither built nor planned in the repo. |
+| **Proposed** | A change this review recommends: new architecture, schema or process. Needs approval. |
+| Verified / Suspected / Unknown | How certain a *finding* is (see Part B, §B1 onward). |
+
+**Reference documents:**
+
+| Document | Status here |
+|---|---|
+| Research Room's own record: README, `CLAUDE.md`, `docs/AI_NATIVE_PHASE_0–6.md`, `docs/TASK_TRACKER.md` | The **approved architecture** (§A5) |
+| TattvaCo *AI Agent Intelligence, Research & Source Governance Specification* (AG-004 Research Agent; source hierarchy; Tier 1–3) | **Reference standard** for research method and sources. Written for the sibling Tattava Copilot product; proposed for adoption as Research Room's research standard (decision D-16) |
+| TattvaCo V2 PRD and V2 AI Product Spec (Nov 2026) | Reviewed. They describe the **V2 Visual & Creative Development Copilot**, a different product, and don't specify Research Room |
+| The spec the code cites ("spec §04", "§09.5" …) | **Not found** in the repo or Downloads (U-01) |
 
 ---
 
-## 1. Executive Product Audit
+## A1. Product Vision Alignment Report
+
+**Vision (from the product itself):** *"Discover the world. Understand its stories. Find the cinema within them."* The governing rule: *never confuse a compelling story with a verified historical fact.*
+
+**Intended journey:** Question → Discovery → Research → Evidence → Understanding → Connections → Insights → Story Opportunities → Creative Development.
+
+| Product pillar | What the vision requires | Today | Alignment |
+|---|---|---|---|
+| **1. Cultural intelligence** | Understands communities, practices, traditions, languages, regions, sensitivities and multiple perspectives; India-first | Plan has cultural *sensitivity notes*; nothing else (MM-01) | **Missing** |
+| **2. Research discovery** | Finds material across archives, government records, gazetteers, museums, newspapers, oral history, film, music and literature, in many languages | One English-centred scholarly catalogue (OpenAlex); nightly Discovery on the same catalogue (RA-01) | **Partial (narrow)** |
+| **3. Evidence management** | Exact, located evidence from text, image, audio and video; provenance; source authority; corroboration; conflicts kept explicit | Strong for PDF/DOCX text: verbatim quotes, locators, verification rules, citation audit. No source tiers, no media evidence, defects CR-01 to CR-04 | **Partial (strong core)** |
+| **4. Knowledge** | Entities, places, timelines and connections build up into reusable knowledge across projects | Keyword and meaning search over records; no entities, places, timeline or connections (MM-05) | **Partial (search only)** |
+| **5. Cinematic story development** | Story opportunities grounded in evidence; labelled fact vs speculation; development into projects; rights awareness | Idea Lab with labelled concepts and scores; Writer for dossiers; ideas not linked to projects; no rights tracking | **Partial** |
+| **Cross-cutting: trust** | People decide; agents propose; everything cited | Mostly enforced in code; gaps CR-01 to CR-04 and RA-06 | **Partial (fix first)** |
+| **Cross-cutting: video and geography** | Video Intelligence; Geographic Research | Not built (MM-02, MM-03) | **Missing** |
+
+**Overall:** the product today is a **well-guarded scholarly-evidence workspace**. That is roughly 40% of the intended platform. It covers the evidence and dossier core well, but not the cultural, discovery, knowledge-graph, geographic, video and India-first source parts that make it *Research Room* rather than a citation manager. The existing core is the right foundation: the trust rules, the proposal model and the services layer should be kept and extended, not replaced.
+
+**What changes from version 1 of this audit:**
+- Cultural Intelligence, Video Intelligence and Geographic Research move from "optional, decide later" to **in scope, phased** (§A7).
+- The entity model moves earlier, because almost every missing pillar depends on it.
+- The research agent gets a full operating specification (§A2) and an India-first source strategy (§A3).
+
+---
+
+## A2. Research Agent Operating Specification
+
+**Mission.** Turn a research question into traceable, India-aware research that:
+- finds the right material across source classes and languages;
+- captures exact evidence;
+- keeps corroboration, conflict and uncertainty visible;
+- hands verified understanding to story development.
+
+The agent never decides what is true; people do.
+
+**Design rules** (carried over from the current code, which already enforces most of them):
+1. **Agents propose; people decide.** Every registration, verification and acceptance goes through a person's approval.
+2. **Only what was retrieved.** The agent may cite only sources and spans it retrieved in the run. It never invents sources, URLs, quotes, dates or numbers.
+3. **Snippets are leads, not evidence.** Evidence is an exact span from the retrieved item, with a locator.
+4. **Conflicts are kept, never silently resolved.**
+5. **Confidence is computed from evidence** (tier, independence, agreement), never taken from the model's own estimate.
+6. **Original language first.** Evidence is stored in its original script. Any translation or transliteration is a labelled aid, never evidence.
+7. **Limits and budgets are code**, scaled by the chosen depth.
+8. **Deterministic stages where judgement isn't needed** (retrieval, extraction checks, scoring). Agent loops only where judgement matters (search strategy, relevance).
+
+**Operating stages.** For each stage: what it does, who acts, what it outputs, and today's state.
+
+| # | Stage | What it does | Actor | Output | Today |
+|---|---|---|---|---|---|
+| 1 | **Question understanding** | Classify the question: event, person, place, practice or tradition, artwork or film or music, institution, period, reception or representation. Detect depth, languages and sensitivity. Ask when ambiguous | Model; person answers questions | Typed question, constraints, ambiguities | **Partial**: plan sharpens the question; no typing, no clarifying questions |
+| 2 | **Entity resolution** | Identify people, places (with historical names), polities, communities, works, periods, events. Resolve to candidate identities (for example Wikidata), with aliases in Indian languages and spellings. Never assume one meaning ("Kalinga": ancient polity vs later region) | Code (resolver) + model; person confirms ambiguous ones | Entities with aliases, dates and places; open ambiguities | **Missing** |
+| 3 | **Research decomposition** | Split into sub-questions (who, what, when, where, why, how, reception, representation, legacy), each with the evidence it needs and the source classes likely to hold it | Model; person reviews the plan | Plan: sub-questions × evidence needed × source classes × depth | **Partial**: plan has sub-questions and source *categories*, but execution ignores them (RA-02) |
+| 4 | **Source routing** | Map each sub-question to source classes, then providers (§A3), with tier policy: Tier 1 first, Tier 2 for interpretation, Tier 3 for leads only. Generate queries in English, the relevant Indian languages and spelling variants | Code (routing table) + model (queries) | Search plan per sub-question | **Missing**: one provider |
+| 5 | **Search and discovery** | Run searches within budgets per sub-question. Record every query, provider and result count | Agent loop | Candidate list with provenance | **Partial**: OpenAlex only, 4–6 keyword searches |
+| 6 | **Candidate assessment** | Score each candidate: tier and authority, relevance to the sub-question, access (open, closed, physical), duplicates, retractions, dependence on other sources | Code scores + model reasoning on the full abstract or description | Ranked shortlist per sub-question, with reasons | **Partial**: model sees a title and 160 characters of abstract (RA-04) |
+| 7 | **Human shortlist gate** | A person approves sources, one click for all, or adjusts. Closed or physical items become *access tasks* | Person | Registered sources; access tasks | **Partial**: Scout path yes; Deep research auto-accepts (RA-06) |
+| 8 | **Retrieval** | Fetch full texts; OCR scanned pages; transcribe audio and video; follow official pages. For closed or offline material, create an access or visit task (archive visit, interview, purchase) | Code | Documents, pages, transcripts, with locators | **Partial**: open-access PDFs only; OCR planned (CF-12); no media; no access tasks |
+| 9 | **Evidence extraction** | Copy exact spans (text, transcript segment with timestamp, image region with caption), with locator, in the original script; translation shown as an aid | Model proposes; code checks spans word for word | Evidence proposals | **Current** for text (quotes checked word for word); **Missing** for media and multilingual handling |
+| 10 | **Claim normalisation** | Turn evidence into atomic, attributed claims typed as fact, interpretation, tradition or legend, oral account, or official position. Hedge wording to the evidence | Model proposes; code checks basis; editor verifies | Claim proposals | **Partial**: claim text unchecked against evidence (CR-03); no "tradition or legend" or "oral account" types |
+| 11 | **Corroboration** | For each claim, count *independent* supporting sources (using the shared-origin records) by tier | Code | Corroboration level per claim | **Partial**: shared-origin records exist (CF-01); not used to grade claims |
+| 12 | **Contradiction handling** | Detect disagreements (dates, names, causes, numbers, interpretations). Group them; record the point of disagreement and each side's sources; never reconcile silently | Model proposes; code stores conflict groups; editor decides status | Conflict groups; claims marked disputed | **Partial**: Analyst proposes contradictions; a later contradiction doesn't reset a verified claim (CR-01); no conflict groups |
+| 13 | **Gaps and coverage** | Per sub-question: sources found, evidence found, agreement, what is still unknown, and *what would close the gap* (a named source class, archive visit, interview, language expertise) | Code computes; model words it | Coverage report | **Partial**: brief "Gaps" section only (CR-02 risk) |
+| 14 | **Confidence** | Rule-based grade per claim and per sub-question from tier, independence, agreement and recency of review. Shown as text, never by colour only | Code | Confidence labels | **Missing** |
+| 15 | **Cultural context** | Note the communities concerned, their own accounts and terms, contested representations, sacred or restricted knowledge, consent needs, and colonial-record bias | Model proposes; person reviews | Cultural context notes linked to entities and claims | **Partial**: plan sensitivity notes only |
+| 16 | **Story opportunities** | From verified and (labelled) disputed claims: tensions, turning points, characters, places, visual and sound potential, unanswered questions as narrative hooks. Every element labelled verified, disputed, interpretation or speculation | Model proposes; editor shortlists | Idea Lab concepts linked to claims and entities | **Partial**: Idea Lab exists; label defects (CR-05); no link to entities or places |
+| 17 | **Escalation** | Stop and ask a person on conflicting authoritative sources, high-consequence uncertainty, sensitive cultural material, no credible evidence, or inaccessible key source | Code rules | Escalation notes | **Missing** |
+
+**Output contract** (Proposed). Each run produces a stored `ResearchResult`:
+- question, entities, sub-questions;
+- per sub-question: queries and providers tried, sources found, evidence, claims proposed, corroboration, conflicts, coverage, confidence, unknowns, next actions;
+- cultural context; story leads;
+- run trace (model, prompt versions, tokens, cost, time).
+
+The brief, Copilot, dossier and Idea Lab read from it.
+
+**Depth profiles** (Proposed; limits in code):
+
+| Depth | Sub-questions | Searches | Sources shortlisted | Passages read | Languages |
+|---|---|---|---|---|---|
+| Quick scan | ≤3 | ≤6 | ≤5 | ≤10 | English + 1 |
+| Standard | ≤5 | ≤15 | ≤10 | ≤30 | English + relevant languages |
+| Deep investigation | ≤8 | ≤40 | ≤20 | ≤80 | All relevant languages and scripts |
+
+**Prohibited:**
+- fabricating sources, URLs or quotes;
+- citing unretrieved content;
+- treating snippets, translations or encyclopedia text as evidence;
+- silently resolving conflicts;
+- turning inference or legend into fact;
+- overwriting verified evidence;
+- scraping behind logins or paywalls, or against a site's terms.
+
+---
+
+## A3. India-First Source Ecosystem Strategy
+
+**Principle:** route each sub-question to the source classes most likely to hold *primary* evidence, in the relevant languages, and label every source with a tier.
+
+**Tiers** (from the governance spec):
+
+| Tier | Meaning | Use |
+|---|---|---|
+| **Tier 1** | Primary or official: government, archives, official records, original documents, official museums and academies | Evidence |
+| **Tier 2** | Scholarly and specialist: academic publishers, peer review, established heritage institutions | Interpretation and corroboration |
+| **Tier 3** | Discovery: Wikipedia, blogs, forums, social media, aggregators | Leads only; never the sole support for a verified claim |
+| Project | Uploaded or field-recorded material: interviews, archive visit captures | Evidence per permissions, with provenance and consent |
+| Unverified | Provenance can't be established | Never evidence |
+
+**Access methods** (each source needs one, confirmed before an adapter is built):
+- **API:** public, documented, with stated terms.
+- **Bulk:** downloadable datasets or dumps.
+- **Pages:** official web pages; polite fetching, respecting robots and terms.
+- **Scans:** images or PDFs needing OCR.
+- **Licensed:** paid or institutional access; needs a decision.
+- **Physical:** visit, request or interview, handled as an *access task*.
+
+**"To verify"** means the institution is relevant but its access method and terms haven't been checked. A feasibility spike comes before any build.
+
+| Source class | Examples (India-first) | Tier | Likely access | Status | Phase |
+|---|---|---|---|---|---|
+| **National institutions and government records** | Ministry of Culture and its organisations; National Archives of India and Abhilekh Patal; ASI; IGNCA; Indian Culture Portal; National Digital Library of India; IGOD (resolver for state and UT bodies) | 1 | Pages, scans; API to verify | **Missing** (to verify) | P2 |
+| **State and regional archives and departments** | State archives, culture, archaeology and tourism departments, resolved through IGOD; Asiatic Society; regional research institutes | 1 | Pages, scans, physical | **Missing** (to verify per state) | P2 (resolver), P3 (named states) |
+| **Gazetteers and census** | Imperial Gazetteer of India; district and state gazetteers (many digitised by state gazetteer departments); historical census reports | 1 | Scans (public domain copies on Internet Archive and university libraries); pages | **Missing** | P2 |
+| **Epigraphy and manuscripts** | Epigraphia Indica (IGNCA); manuscript missions and repositories | 1–2 | Scans, pages | **Missing** (to verify) | P3 |
+| **Museums and collections** | National Museum, NGMA, state museums, CSMVS; Indian collections in museums with open APIs (for example the Met, V&A, Smithsonian: to verify scope) | 1–2 | API (some international), pages | **Missing** | P3 |
+| **Scholarship** | OpenAlex (current); Crossref (CF-08); Semantic Scholar, CORE; Shodhganga (Indian theses, INFLIBNET); JSTOR, Oxford, Cambridge (metadata, closed text) | 2 | API (OpenAlex, Crossref, CORE, Semantic Scholar); to verify (Shodhganga) | **Current** (OpenAlex); **Planned** (Crossref) | P1–P2 |
+| **Digitised books and periodicals** | Internet Archive (incl. Digital Library of India scans), HathiTrust (public domain), Open Library, Wikisource in Indian languages | 1–2 by item | API | **Missing** | P2 |
+| **Newspapers and magazines** | Historical Indian newspapers (mostly licensed archives); digitised colonial-era and regional papers; film magazines on Internet Archive (coverage to verify) | 1 (as contemporary record) | Licensed, scans | **Missing** | P4 (licensing decision D-18) |
+| **Oral histories and community knowledge** | Researcher-recorded interviews (project source); oral history archives (for example the 1947 Partition Archive: terms to verify); community and family collections | Project, 1–2 | Upload, physical, partner | **Missing** | P3 (capture), P4 (partners) |
+| **Literature and language** | Sahitya Akademi; Wikisource and Project Madurai-type Indic e-text collections; translations | 1–2 | Pages, API (Wikisource) | **Missing** | P3 |
+| **Film** | National Film Archive of India / NFDC (catalogues; physical access); film periodicals; censorship certificates; Wikidata film records (discovery) | 1–3 | Physical, pages, API (Wikidata) | **Missing** | P4 |
+| **Music and performing arts** | Sangeet Natak Akademi (ICH); Archive of Indian Music; ethnomusicology archives (for example ARCE: to verify); early recordings on Internet Archive | 1–2 | Pages, audio, physical | **Missing** | P4 |
+| **Intangible heritage and international listings** | UNESCO ICH (India), World Heritage listings | 1 (international) | Pages | **Missing** | P2 |
+| **Encyclopedic and discovery** | Wikipedia (all Indian-language editions), Wikidata, Wikimedia Commons | 3 (Commons media: per item) | API | **Missing** | P1 (entity resolution), P2 (leads) |
+| **Video** | Uploaded footage; documentaries, interviews and archival clips on YouTube and institutional channels | Per item | API (YouTube Data API: quotas and terms), upload | **Missing** | P4 |
+| **Maps and places** | Wikidata coordinates; OpenStreetMap and GeoNames (usage policies); historical maps (Survey of India, digitised atlases) | 1–3 | API, scans | **Missing** | P3 |
+| **Field research** | Archive visit notes and photographs, site visits, interviews: logged as project sources with consent and provenance | Project | Upload | **Missing** | P3 |
+
+**Multilingual strategy:**
+- Detect the relevant languages from the entities and region.
+- Search with native-script and transliterated terms, plus known spelling variants (Calcutta/Kolkata; Sivaji/Shivaji).
+- Store evidence in the original script.
+- Offer translation as a labelled aid, through `llm_service` or a government language service such as Bhashini (to verify, D-11).
+- Use multilingual embeddings for search by meaning (today's `gte-small` is English-only, RA-10).
+
+**Governance:**
+- Each provider has a registry entry: access method, terms, rate limits, licence, check date, tier rule, and contact or attribution requirements. This closes CF-05.
+- Fetching respects robots and terms. There is no circumvention of logins or paywalls.
+- Community knowledge needs recorded consent, attribution, and restriction flags (sacred or restricted material).
+- Rights status is recorded for media that productions may want to use (§A4, rights and clearance).
+
+---
+
+## A4. Complete Product Capability Matrix
+
+"Phase" is the proposed roadmap phase (§A7).
+
+| Pillar / module | Capability | State | Evidence or note | Phase |
+|---|---|---|---|---|
+| **Foundation** | Sign-in, roles, service-layer write checks, audit trail | Current | §B5 | — |
+| | Read permissions, per-project privacy | Planned (CF-15) | SR-05 | Alongside |
+| | Logging redaction, RLS by migration, deploy config, Postgres CI | Partial | SR-01–04 | P0 |
+| | Background worker for long jobs, separate from the web process | Planned (CF-13) | SR-12 | P1 |
+| | Model policy (model per task type, pinned versions, benchmark gate) | Missing | RA-03, AI-01 | P1 |
+| **Dashboard** | Overview, counts, sessions | Partial | UX-06 | Alongside |
+| | Proactive next steps across the journey | Missing | UX-02 | P3 |
+| **Research Studio** | Session, plan, editor review | Current | — | — |
+| | Question typing, clarifying questions, entity resolution | Missing | §A2 stages 1–2 | P1 |
+| | Plan-driven, depth-scaled research per sub-question | Missing | RA-02 | P1 |
+| | Multi-source routing (India-first) | Missing | RA-01, §A3 | P2–P4 |
+| | Scout and Deep research (scholarly, open access) | Partial | RA-04–06 | P0–P1 |
+| | Coverage, corroboration, confidence, escalation | Missing | RA-05 | P2 |
+| | Research brief | Partial | RA-08, CR-02 | P0–P1 |
+| | Manual source search and add | Partial (API only) | UX-01 | P2 |
+| | Access tasks (closed archives, visits, interviews) | Missing | §A2 stage 8 | P3 |
+| **Discovery Feed** | Nightly new works and subject ideas | Partial | OpenAlex only | P2 |
+| | Subject idea → new session | Missing | UX-02 | P3 |
+| | Regional and cultural discovery (events, anniversaries, new archival releases) | Missing | — | P4 |
+| **Source Registry** | Provider list | Partial | MM-04 | P2 |
+| | Source tiers on every source | Missing | — | P1 |
+| | Editable registry with access method, terms and licence | Missing (CF-05 open) | — | P2 |
+| **Evidence Centre** | PDF/DOCX upload, passages, verbatim quotes, locators | Current | — | — |
+| | Verification rules, citation audit, support check | Partial | CR-01, CR-03, CR-04 | P0 |
+| | OCR for scanned documents | Planned (CF-12) | — | P2 |
+| | Image, audio and video evidence with region or timestamp locators | Missing | MM-02 | P4 |
+| | Multilingual evidence (original script plus labelled translation) | Missing | RA-10 | P2 |
+| | Claim types for tradition or legend and oral account; conflict groups | Missing | §A2 stages 10, 12 | P2 |
+| **Cultural Intelligence** | Communities, practices, traditions, languages as entities; cultural context notes; perspectives; sensitivity and consent flags | Missing | MM-01 | P3 (v1), P4 (v2) |
+| **Geographic Research** | Places with coordinates and historical names; map of evidence and claims; region-aware routing | Missing | MM-03 | P3 |
+| **Video Intelligence** | Ingest video (upload or link); transcripts with timestamps; quotes as evidence; scene and visual notes; archival footage metadata and rights | Missing | MM-02 | P4 |
+| **Knowledge Library** | Keyword and meaning search | Partial | RA-10 | P2 |
+| | Entities, connections, timeline across sessions | Missing | MM-05 | P2 (model), P3 (views) |
+| | Cross-project knowledge reuse | Missing | — | P3 |
+| **Copilot** | Cited answers about a session | Partial | CR-02 | P0 |
+| **Idea Lab** | Labelled concepts from claims; scores; editorial status | Partial | CR-05, CR-07 | P3 |
+| | Story opportunities from entities, places, conflicts, gaps | Missing | §A2 stage 16 | P3 |
+| **Dossier** | Writer, versions, Markdown export | Current | — | — |
+| | Version compare UI; PDF/DOCX export | Partial / Planned (CF-11) | UX-01 | P3 |
+| **Projects** | Projects, sessions | Partial | UX-08 | Alongside |
+| | Ideas → development; rights and clearance tracking for sources and media | Missing | — | P4 |
+| **Admin** | Usage, cost, quality runs, index | Current | UX-05 | — |
+| | Research quality benchmark dashboard | Missing | §A6 | P1 |
+
+---
+
+## A5. Revised Technical Architecture
+
+### A5.1 Actual architecture (verified)
+
+```
+Browser ─► Next.js 16 web app (Vercel, Seoul) ─server actions─► FastAPI /api/v1 (Render free plan, Singapore)
+   │            (uploads go browser → API directly)                     │ acting_as(person) → services (@requires)
+   └─ Google sign-in via Supabase Auth ─────────────────────────────────┤ → repositories → Supabase Postgres 17 (Seoul)
+                                                                        │   + pgvector embeddings (gte-small, Supabase Edge Function)
+                                                                        ├─ agents/runtime.py (limits in code) + agents/*
+                                                                        ├─ agents/jobs.py worker threads INSIDE the API process
+                                                                        ├─ services/llm_service.py → Gemini (flash-lite) → Groq fallback
+                                                                        ├─ integrations/sources/openalex.py (only provider)
+                                                                        └─ file storage: local disk or Supabase Storage
+GitHub Actions: CI on SQLite; nightly Discovery trigger (cron)
+```
+
+### A5.2 Existing decisions (recorded in the repo; keep)
+
+| Decision | Where recorded |
+|---|---|
+| Next.js + FastAPI + Supabase (Postgres, Auth, Storage, pgvector); Vercel + Render | Phases 0, 1, 6; `DEPLOY_WEB_AND_API.md` |
+| Services hold all permission checks; agents only propose; people approve | `CLAUDE.md` rules 1–3; Phase 0 |
+| Limits in code; prompts versioned; all AI through `llm_service` with budget and usage log | `CLAUDE.md` rules 5–7 |
+| Durable database-backed jobs; nightly Discovery by cron | Phase 4 |
+| Deterministic pipeline for reading (after the free-roaming Reader failed live) | Deep research (PR #10) |
+| Streamlit retired | 0.18.0 |
+
+### A5.3 Reference architecture (governance spec) vs actual: conflicts and fit
+
+| Reference concept | Actual | Fit | Recommendation |
+|---|---|---|---|
+| Model Gateway, provider-agnostic | `llm_service` with fallback, budget and logging | **Consistent** | Add per-task model policy and pinned versions (no new component) |
+| Research Provider Interface with adapters | `SourceProvider` protocol, one adapter | **Consistent, under-used** | Extend with adapters (§A3); add a source resolver step |
+| Source tiers and authority | None | **Gap** | Add tier and source class columns (additive migration) |
+| Evidence Validator | Verbatim checks in `proposal_service` | **Consistent** | Extend to transcripts and multilingual text |
+| "Canon" (approved world, character and story facts) | Verified claims plus accepted dossier sections | **Vocabulary conflict** | Treat *verified claims* as Research Room's canon; no new layer (D-17) |
+| 22 logical agents | 8 agents plus deterministic pipelines | **Different granularity** | Don't add agents for their own sake; add stages to existing pipelines (§A2) |
+| Knowledge graph (entities, relations) | None | **Gap** | Postgres tables for entities, aliases, relations and claim links; no graph database (D-09) |
+| Long-running retrieval, OCR, transcription | Worker threads inside the free-plan web process | **Conflict** | Separate worker service from the same codebase before P2 (D-08) |
+
+### A5.4 Proposed changes
+
+All additive, on the current stack, each needing approval:
+
+1. **Schema** (migrations, each table with RLS):
+   - Source tier, class and access method on `sources`.
+   - `entities` (person, place, community, practice, work, organisation, event, period) with `entity_aliases` (script, language, spelling), coordinates and historical-name periods for places.
+   - `claim_entities`; `entity_relations`; `conflict_groups`.
+   - `access_tasks`; `media_assets` and `transcript_segments` (P4); `cultural_context_notes`; consent and rights fields.
+2. **Research pipeline:** `agents/research_pipeline.py`, the staged pipeline from §A2. It reuses the Scout's search loop per sub-question, plus the Deep research reading stages, writing a stored `ResearchResult`.
+3. **Provider framework:**
+   - Adapters behind `SourceProvider` with recorded-response tests.
+   - A routing table from source class to providers.
+   - A polite fetcher shared with the full-text service: robots, rate limits, and the DNS-rebinding fix (SR-10).
+4. **Worker:** the same code run as a separate Render background worker; the web process only enqueues.
+5. **Model policy:** a task-type map in configuration (planning and agent tool use, extraction, translation, judging); pinned versions; benchmark before any change.
+6. **Frontend:** entity pages, a timeline view, and a map view (open map library; tile provider per D-13). All within the Next.js app.
+7. **Not proposed:** a new database, a graph database, a new backend language, or replacing Supabase, Vercel or Render.
+
+---
+
+## A6. Research Quality Benchmark
+
+**Purpose:** measure whether the research agent finds the *right* material, India-first, before and after every change. Runs deliberately (it costs money), never in CI. Results are recorded in `eval_runs` and shown on Admin.
+
+**Gold set** (versioned in `tests/evaluation/datasets/`; built with domain researchers):
+- **30 questions**, 3 per category:
+  1. pan-Indian political history;
+  2. regional history (north, south, east, west, north-east);
+  3. intangible heritage and practices;
+  4. monuments and places;
+  5. biography (lesser-known figures);
+  6. film history;
+  7. music and performing arts;
+  8. literature;
+  9. contested or sensitive topics;
+  10. thin-evidence topics where honest gaps are the right answer.
+- **Per question:**
+  - key entities, with aliases and scripts;
+  - expected source classes;
+  - a list of *must-find facts*, each with accepted supporting sources and tiers;
+  - known contradictions;
+  - expected cultural context points;
+  - the expected gaps.
+- **Judges:** two domain researchers per question, scoring independently, with agreement reported. A model judge may pre-score, but only after its agreement with the human judges is measured.
+
+| Dimension | Metric | How measured | Target (confirm after baseline) |
+|---|---|---|---|
+| Research relevance | Share of shortlisted sources judged relevant to their sub-question | Human | ≥ 75% |
+| Source diversity | Distinct source classes among relevant sources; share from non-scholarly classes | Code (class labels) | ≥ 3 classes for Standard depth |
+| Regional discovery | Share of regional-history questions where ≥1 relevant regional or state source is found; share of relevant sources in an Indian language | Code + human | ≥ 60% (P2), ≥ 80% (P3) |
+| Primary-source coverage | Share of must-find facts supported by at least one Tier 1 source found by the agent | Code against gold | Baseline, then +30 points by P2 |
+| Historical accuracy | Share of claims proposed that are correct per gold or judges; **zero** fabricated sources, quotes or numbers | Human + code (verbatim and id checks) | ≥ 90% correct; 0 fabrications |
+| Citation support | Share of brief and Copilot sentences whose citations exist (code) and actually support the sentence (judged) | Code + human | 100% exist; ≥ 90% support; 0 uncited factual sentences |
+| Contradiction detection | Share of gold contradictions surfaced as conflicts; false-conflict rate | Code against gold + human | ≥ 70% recall; ≤ 20% false |
+| Cultural context | Share of expected context points raised (community perspective, sensitivity, colonial-record bias, terminology) | Human rubric 0–3 | Mean ≥ 2 |
+| Research completeness | Sub-questions with evidence; must-find facts found; gaps correctly reported as gaps (not filled with guesses) | Code against gold | ≥ 70% facts found at Standard depth; 100% of unfound facts reported as gaps |
+| Efficiency | Time and cost per run, by depth | Code (`agent_runs`, usage log) | Within D-07 budget |
+
+**Protocol:**
+1. Run each question three times per configuration and report the mean and spread.
+2. Record the baseline on today's system before any P1 change.
+3. Any model, prompt or provider change must not reduce accuracy, citation support or fabrication results. Other dimensions may trade off only with a recorded reason.
+
+---
+
+## A7. Updated Prioritised Implementation Roadmap
+
+### A7.1 Review of the version 1 roadmap
+
+| Issue in version 1 | Type | Correction |
+|---|---|---|
+| Cultural, Video and Geographic treated as "P4, decide if in scope" | Unaddressed requirement | In scope, phased: Cultural v1 and Geographic in P3, Video in P4, foundations earlier |
+| Entity model scheduled in P3, after source breadth | Wrong priority / missing dependency | Entity resolution, Geographic, Cultural, Connections, the benchmark's regional scoring, and multilingual search all depend on it. **Core entity model moves to P1** |
+| Source tiers scheduled with providers (P2) | Missing dependency | The benchmark's primary-source metric and the agent's routing need tiers. **Tiers move to P1** |
+| Worker move listed as "alongside" | Missing dependency | OCR, crawling, transcription and long Deep investigation runs need it. **Moves to P1, before P2** |
+| Benchmark as a small question set | Under-specified | Expanded (§A6); needs **domain researchers' time**, which is a resource dependency |
+| Web search as an early provider | Premature | Only after tiers, the source resolver and Tier 3 rules exist; it stays discovery-only |
+| Naming specific vendors (maps, transcription, translation, web search) | Premature | Moved to decisions with feasibility spikes |
+| Multilingual handled only as embeddings | Incomplete | Original-script evidence, transliterated search, labelled translation (P2) |
+| No consent, rights or field research | Unaddressed requirements | Added: consent and restriction flags (P3), access tasks and field capture (P3), rights and clearance (P4) |
+| India-first sources not feasibility-checked | Missing step | A feasibility spike per source class (access, terms) before each adapter |
+
+### A7.2 Revised roadmap
+
+| Phase | Goal | Contents | Depends on | Exit criteria |
+|---|---|---|---|---|
+| **P0 — Trust and operations** | Core rule and production safety hold | CR-01, CR-02, CR-03 (minimum), CR-04, RA-06 per D-01, SR-01 to SR-04, UX-07, `CLAUDE.md` refresh | D-01 | §B11 regression tests pass; RLS confirmed; uploads survive a redeploy |
+| **P1 — Foundations for real research** | Measure; set up the model, tiers, entities and worker | Benchmark v1 and baseline (§A6); model policy and Gemini schema checks (RA-03, AI-01); source tier and class schema; **core entity model** plus Wikidata resolver (stage 2); plan-driven, depth-scaled research per sub-question (RA-02, RA-04); memory of approved and rejected items (RA-11); separate worker (D-08); hard time limit (AI-03); prompt domain and injection rules (AI-02, AI-04) | D-07, D-08, D-09, D-16; researcher time for the gold set | Baseline recorded; entities resolved on gold questions; tiers on every source |
+| **P2 — India-first sources, wave 1, and research method** | Reach primary, regional and multilingual material; honest coverage | Feasibility spikes (§A3); provider framework, polite fetcher, editable registry (MM-04, CF-05); adapters for confirmed sources (digitised books and gazetteers, national portals as feasible, Crossref, Wikipedia and Wikidata as Tier 3, UNESCO); OCR (CF-12); multilingual search and original-script evidence (RA-10); corroboration, conflict groups, coverage, confidence, escalation (stages 11–14, 17); manual source search (UX-01) | P1; D-03, D-04, D-10, D-11 | Benchmark: primary-source coverage and regional discovery at P2 targets |
+| **P3 — Knowledge, Geographic Research, Cultural Intelligence v1** | Understanding and connections | Places with coordinates and historical names, and a map view (MM-03); timeline from dated claims; connections view (MM-05); Cultural Intelligence v1: communities, practices and languages as entities, context notes, perspectives, consent and restriction flags (MM-01); access tasks and field research capture; journey hand-offs (UX-02); claims grouped by status (CR-06); Idea Lab from entities, places, conflicts and gaps (CR-05, CR-07); state archives via the IGOD resolver for chosen states; oral history capture | P2; D-13, D-15 | Question-to-idea journey without retyping; benchmark cultural-context target met |
+| **P4 — Video Intelligence, media and creative development** | Media evidence and production readiness | Video Intelligence v1: upload or link, transcripts with timestamp locators, quotes as evidence, scene notes (MM-02); image and audio evidence; film and music source classes; newspapers per licensing; rights and clearance tracking; ideas → projects development; PDF/DOCX export (CF-11); Cultural Intelligence v2 (cross-project, community partners) | P3; D-12, D-14, D-18 | Video quotes verified by timestamp; rights status on media |
+| **Alongside, any phase** | Reliability | SR-05 (per D-05), SR-06 to SR-13; UX-03 to UX-06, UX-08 | — | — |
+
+---
+
+## A8. Decision Register
+
+Status of every decision: **Open: awaiting your choice.** Each has a recommendation.
+
+| ID | Decision | Options | Recommendation and reason | Blocks |
+|---|---|---|---|---|
+| D-01 | Deep research source acceptance | (a) keep automatic acceptance, clearly disclosed; (b) pause for approval | **(b) with one-click "approve all"**: matches "agents propose, people decide" and the governance spec's human authority | P0 |
+| D-02 | Idea Lab inputs | (a) verified only; (b) verified plus disputed, labelled | **(b)**: contested history is often the story; disputed material is always labelled and can never be called fact. Update `CLAUDE.md` to match | P3 |
+| D-03 | Web search provider | None / paid API with budget | **Defer to P2 after tiers and the resolver exist**; then a capped budget, results Tier 3 only | P2 |
+| D-04 | Team email for Crossref and Unpaywall | Yes / no | **Yes, a shared team address** (not personal): better limits and coverage | P2 |
+| D-05 | Per-project privacy (CF-15) | Now / later | **Before onboarding external collaborators**; otherwise alongside | Alongside |
+| D-06 | Scope of Cultural, Video and Geographic | — | **Decided by your brief: in scope**, phased per §A7 | — |
+| D-07 | AI model spend | Stay on flash-lite / per-task models | **Per-task models**: stronger for planning and agent tool use, cheap for extraction; pinned; benchmark-gated | P1 |
+| D-08 | Worker hosting | In-process (today) / separate worker service | **Separate Render background worker** (paid) before P2 | P1 |
+| D-09 | Entity and knowledge storage | Postgres tables / graph database | **Postgres tables** (with pgvector): no new infrastructure; enough for connections and timelines | P1 |
+| D-10 | Fetching government and archive sites | API and bulk only / plus polite page fetching / plus manual capture | **All three, in that order of preference**, respecting robots and terms; no circumvention | P2 |
+| D-11 | Translation and transliteration | AI model via `llm_service` / government language service (Bhashini) / open Indic models | **Spike two options on the benchmark**; translations are always labelled aids | P2 |
+| D-12 | Video transcription | Hosted speech-to-text / self-hosted open model | **Spike in P3 on Indian-language samples** (accuracy per language, cost, privacy) | P4 |
+| D-13 | Map tiles and geocoding | OpenStreetMap-based / commercial | **OpenStreetMap-based with policy-compliant usage**; commercial only if limits bite | P3 |
+| D-14 | Rights and clearance scope | Metadata only / workflow | **Metadata first** (rights holder, licence, status), workflow later | P4 |
+| D-15 | Community knowledge and consent policy | — | **Write the policy before oral history capture**: consent record, attribution, restricted or sacred flags, takedown | P3 |
+| D-16 | Research standard of record | — | **Adopt §A2 (based on AG-004) and §A3** as Research Room's research spec once approved; record it in `CLAUDE.md` | P1 |
+| D-17 | "Canon" concept | New layer / map to verified claims | **Map to verified claims and accepted dossier sections**; no new layer | — |
+| D-18 | Licensed newspaper archives | None / subscribe | **Decide in P4** with cost and the benchmark need | P4 |
+
+**Unknowns that affect the plan:**
+- U-01: the cited Research Room spec is missing.
+- U-02: production run outcomes. A read-only query of `agent_runs` and `agent_proposals` would size the problems.
+- U-03: Render environment variables.
+- U-04: Gemini schema behaviour.
+- U-05: whether long runs survive Render's sleep.
+- New, **U-06:** access methods and terms for each India-first source class (to be settled by the P2 feasibility spikes).
+
+---
+
+# Part B — Codebase Audit (version 1, 2026-12-04)
+
+The verified findings below are unchanged. **Priorities and phases given in Part B are replaced by §A7**, and sections B9–B11 are replaced by Part A (§A5, §A7, §A6).
+
+**Labels in Part B:** Verified = confirmed in code (file and line given); Suspected = likely, not yet confirmed by running it; Unknown = needs data or access the audit didn't have.
+
+## B1. Executive Product Audit
 
 Research Room is a working, well-guarded product for one part of the intended journey: turning **scholarly, open-access, English-language sources** into reviewed evidence, verified claims, dossiers and labelled ideas. The safeguards that keep stories apart from facts are mostly real and enforced in code: agents propose and people decide, quotes are checked word for word, and claim statuses follow evidence rules.
 
@@ -41,7 +435,7 @@ Research Room is a working, well-guarded product for one part of the intended jo
 - File storage and CORS settings are missing from `render.yaml`, so they may not be set (SR-03).
 - CI doesn't run PostgreSQL tests, although `CLAUDE.md` says it does (SR-04).
 
-**Modules in the audit brief that don't exist:** Cultural Intelligence, Video Intelligence and Geographic Research (MM-01–03). There is also no model of connections, entities or a timeline (MM-05), and the Source Registry is a read-only list containing only OpenAlex (MM-04). None of these appear in the repo's own plan or tracker; they come from other TattvaCo documents. Whether they are in scope is a decision for you (D-06).
+**Modules in the audit brief that don't exist:** Cultural Intelligence, Video Intelligence and Geographic Research (MM-01–03). There is also no model of connections, entities or a timeline (MM-05), and the Source Registry is a read-only list containing only OpenAlex (MM-04). None of these appear in the repo's own plan or tracker; they come from other TattvaCo documents. Version 2 of this review treats them as in scope (§A7).
 
 **Journey coverage today:**
 
@@ -49,16 +443,11 @@ Research Room is a working, well-guarded product for one part of the intended jo
 |---|---|---|---|---|---|---|---|---|
 | Works | Partial | Partial (scholarly only) | Works | Works (manual steps) | Mostly missing | Partial | Works | Partial |
 
-**Recommendation:** approve the roadmap in §10 in order:
-- **P0:** fix the safeguards and operations gaps (small changes, each with tests).
-- **P1:** build a research quality benchmark, then fix the model policy and the plan-to-search link.
-- **P2:** widen the sources.
-- **P3:** add entities, connections and journey automation.
-- **P4:** decide on and design the extended modules.
+**Recommendation:** see the revised roadmap in §A7.
 
 ---
 
-## 2. Existing Feature Inventory
+## B2. Existing Feature Inventory
 
 Verified against code. "Works" means the path from button to service exists and is tested, not only that the screen exists.
 
@@ -83,7 +472,7 @@ Verified against code. "Works" means the path from button to service exists and 
 
 ---
 
-## 3. Research Agent Behaviour Audit
+## B3. Research Agent Behaviour Audit
 
 The "Research Agent" is three pieces working together:
 - the **planner** (`prompts/research_plan.py` v1, `services/research_service.py`);
@@ -117,13 +506,13 @@ How a request flows: the browser calls a server action (`web/src/app/actions.ts`
 
 ---
 
-## 4. Module-by-Module Audit
+## B4. Module-by-Module Audit
 
 | Module | State | Main findings |
 |---|---|---|
 | **Dashboard** | Exists | "Active research" links back to `/`; review counts link to the unfiltered library; computed "discoveries awaiting review" count isn't shown; a failed load hides the cards silently (`web/src/app/page.tsx:35-41`; `workspace_service.py:115`). UX-04, UX-06 |
 | **Discovery Feed** | Exists | Nightly cron survives Render sleep, but a failed night can't be re-run the same day (`agents/discovery.py:189`). Searches OpenAlex only; covers only the 6 most recently updated sessions; subject loglines are free text checked only for length. An approved subject idea doesn't start a session (`discovery_service.py:177-196`). UX-02, SR-12 |
-| **Research Studio** | Exists | See §3. Two overlapping buttons ("Run research" under a heading "Find sources only", plus "Run Deep research"). No manual source search, although `GET /sources/search` exists. Sessions can't be edited or archived. UX-01, UX-03 |
+| **Research Studio** | Exists | See §B3. Two overlapping buttons ("Run research" under a heading "Find sources only", plus "Run Deep research"). No manual source search, although `GET /sources/search` exists. Sessions can't be edited or archived. UX-01, UX-03 |
 | **Cultural Intelligence** | **Absent** | Only the plan's `sensitivity_notes`, copied into the dossier, and one idea-score dimension. MM-01 |
 | **Video Intelligence** | **Absent** | No video, YouTube or transcript handling. "timestamp" exists only as a locator type (`core/enums.py:116`). MM-02 |
 | **Evidence Centre** | Exists | Strong rules, with gaps: CR-01, CR-03, CR-04. Claims of every status sit in one list, told apart only by a text badge (`evidence/page.tsx:166-186`). Failed proposal loads show "Nothing waiting". The evidence dropdown can submit empty. CR-06, UX-04 |
@@ -139,7 +528,7 @@ How a request flows: the browser calls a server action (`web/src/app/actions.ts`
 
 ---
 
-## 5. Architecture and Database Audit
+## B5. Architecture and Database Audit
 
 **Request path (verified):** browser → Next.js server action (Vercel, Seoul) → FastAPI (Render, Singapore) → `acting_as(person)` → service `@requires` → repository → Supabase Postgres (Seoul). All 80 API routes use `acting_as`, and none query the database directly. Uploads are the one exception: the browser sends them straight to the API.
 
@@ -173,7 +562,7 @@ Evidence is attached to a *source*, so it appears in every session that shares t
 
 ---
 
-## 6. AI Agent and Prompt Audit
+## B6. AI Agent and Prompt Audit
 
 | ID | Sev | Status | Finding | Location |
 |---|---|---|---|---|
@@ -188,7 +577,7 @@ Agents that meet their intent: the **Writer** (code checks every citation agains
 
 ---
 
-## 7. User Journey Gap Analysis
+## B7. User Journey Gap Analysis
 
 | Step | Served by | Gap | Findings |
 |---|---|---|---|
@@ -204,7 +593,7 @@ Agents that meet their intent: the **Writer** (code checks every citation agains
 
 ---
 
-## 8. Critical Issues and Root Causes
+## B8. Critical Issues and Root Causes
 
 Each entry gives the location, root cause, impact, recommended fix, dependencies, priority, and acceptance criteria (AC).
 
@@ -242,7 +631,7 @@ Each entry gives the location, root cause, impact, recommended fix, dependencies
 - *Location:* `integrations/sources/` (OpenAlex only); `source_service.get_provider`; registry seed.
 - *Root cause:* Phase 0 scope; Crossref deferred (CF-08) pending your approval to send an email address.
 - *Impact:* the agent can't reach most material for Indian cultural, regional, archival, film and oral-history questions.
-- *Fix:* see §9. A provider interface with several adapters, a source tier on every source, and routing by the plan's source priorities.
+- *Fix:* see §A5. A provider interface with several adapters, a source tier on every source, and routing by the plan's source priorities.
 - *Dependencies:* D-03 (paid web search and budget), D-04 (email for Crossref and Unpaywall); RA-07 first, to measure the gain.
 - *AC:* on the benchmark, a higher share of relevant sources and of Tier 1 (primary) sources than with OpenAlex alone; every source shows its tier and provider.
 
@@ -276,10 +665,10 @@ Each entry gives the location, root cause, impact, recommended fix, dependencies
 - *AC:* the panel states the behaviour; for (b), no source is added before a person approves it.
 
 **RA-07 — No research quality benchmark** · Verified · **P1, first**
-- *Fix:* a versioned benchmark of about 15–20 questions (Indian history, film history, cultural practice, contested topics, thin topics) with human-judged expected sources and facts; a `scout` and `deep` suite in `ops/eval_agents.py` recording the metrics in §11.
+- *Fix:* a versioned benchmark of about 15–20 questions (Indian history, film history, cultural practice, contested topics, thin topics) with human-judged expected sources and facts; a `scout` and `deep` suite in `ops/eval_agents.py` recording the metrics in §A6.
 - *AC:* a baseline run is recorded before other P1 changes.
 
-**SR-01, SR-02, SR-03, SR-04** (see §5) · **P0**. Fixes:
+**SR-01, SR-02, SR-03, SR-04** (see §B5) · **P0**. Fixes:
 - SR-01: call `configure_logging` in `create_app()` and extend the redaction patterns.
 - SR-02: a migration that switches on row-level security for every table, plus a check in `ops.check`.
 - SR-03: declare the variables in `render.yaml` and refuse `FILE_STORAGE=local` in production.
@@ -287,7 +676,7 @@ Each entry gives the location, root cause, impact, recommended fix, dependencies
 
 Each fix gets a test.
 
-**Index of the other findings** (AI and SR findings are in §5 and §6):
+**Index of the other findings** (AI and SR findings are in §B5 and §B6):
 
 | ID | Type | Finding (all Verified unless marked) | Priority |
 |---|---|---|---|
@@ -305,76 +694,34 @@ Each fix gets a test.
 | UX-06 | UI/UX | Dashboard links point to `/` or the unfiltered library; discoveries count unused | Alongside |
 | UX-07 | UI/UX | Copilot still mentions "the classic app" | P0 |
 | UX-08 | Incomplete | Projects: a session can't be removed; idea count misleading | Alongside |
-| MM-01 | Missing | Cultural Intelligence | P4 (D-06) |
-| MM-02 | Missing | Video Intelligence | P4 (D-06) |
-| MM-03 | Missing | Geographic Research | P3 (D-06) |
+| MM-01 | Missing | Cultural Intelligence | P3 v1, P4 v2 |
+| MM-02 | Missing | Video Intelligence | P4 (foundations P1–P2) |
+| MM-03 | Missing | Geographic Research | P3 |
 | MM-04 | Incomplete | Source Registry: read-only, OpenAlex only, no tiers (CF-05) | P2 |
 | MM-05 | Missing | Entities, links between claims, timeline (Connections) | P3 |
 
 **Unknowns:**
 - U-01: the product spec the repo cites ("spec §…") isn't in the repo.
-- U-02: production run outcomes (see §3).
+- U-02: production run outcomes (see §B3).
 - U-03: whether the SR-03 variables are set in the Render dashboard.
 - U-04: Gemini behaviour for every structured schema.
 - U-05: whether Render's sleep cuts off long runs in practice.
 
 ---
 
-## 9. Recommended Product Architecture
+## B9. Recommended Product Architecture
 
-Keep what works: services as the single authority, agents that only propose, verbatim checks, jobs that survive restarts, versioned prompts. Change the research layer:
-
-```
-Question
-  → Intent and entities (resolve people, places, periods; ask when ambiguous)
-  → Plan (sub-questions × source priorities × depth)                 [person reviews]
-  → Research provider interface
-       ├─ OpenAlex (scholarship)            ├─ Crossref (D-04)
-       ├─ Wikipedia/Wikidata (entity resolution and leads; discovery tier only)
-       ├─ Internet Archive / Open Library   ├─ Indian public portals and archives where an API or terms allow
-       └─ Web search API (D-03; discovery tier; every result resolved to a real page)
-  → Source resolver: tier (primary / scholarly / specialist / discovery / unverified), provider, licence
-  → Shortlist proposals per sub-question                           [person approves; D-01]
-  → Retrieve (full text or upload request) → passages → exact quotes          [person reviews]
-  → Claims + corroboration/contradiction + entity links                  [editor verifies]
-  → Coverage and confidence report per sub-question → brief, Copilot, dossier, Idea Lab
-```
-
-Supporting changes:
-1. **Source tier** column on `sources`, shown everywhere. Discovery-tier sources (web, encyclopedias) can never support a verified claim on their own.
-2. **Entity layer:** `entities` (person, place, event, period, work, organisation) and `claim_entities`, with dates and places stored as data. This enables Connections, the timeline and Geographic Research.
-3. **Model policy:** a model per task type, pinned versions, a benchmark gate before changes, and the cost cap applied to every provider.
-4. **Worker** moved off the web process (a Render background worker or a paid plan), so long runs survive.
-5. **Deterministic pipelines over free-roaming agents** for reading and extraction, as Deep research already learned. Keep tool-using agents for search, where judgement matters.
+Replaced by §A5 (Revised Technical Architecture).
 
 ---
 
-## 10. Prioritised Improvement Roadmap
+## B10. Prioritised Improvement Roadmap
 
-Each phase ends with the full test suite, the web build and browser tests passing. P1 onward also needs the benchmark recorded.
-
-| Phase | Goal | Items | Depends on |
-|---|---|---|---|
-| **P0 — Safeguards and operations** (small, independent fixes) | Core rule and production safety hold | CR-01, CR-02, CR-03 (minimum), CR-04, RA-06 (disclosure), SR-01, SR-02, SR-03, SR-04, UX-07, `CLAUDE.md` refresh (layout and pyflakes command still name removed Streamlit files) | D-01 for the RA-06 option |
-| **P1 — Measure, then improve the research agent** | Research quality is measured and improves | RA-07 (benchmark first), AI-01/RA-03 (model policy, schema checks on Gemini), RA-02 (plan-driven, depth-driven), RA-04 (deeper judgement and reading), RA-11/AI-05 (memory of approved and rejected items), AI-02/AI-04 (prompt domain and injection rules), AI-03 (hard time limit), CR-03 (full), RA-08 (brief status and refresh) | D-07 |
-| **P2 — Source breadth** | Reach primary, regional and archival material | RA-01 (provider interface, adapters, source tiers), MM-04 (editable registry), RA-10 (multilingual meaning search, spelling variants), UX-01 (manual source search and quote-from-passage) | D-03, D-04 |
-| **P3 — Understanding and connections** | Journey from evidence to insight | MM-05 (entities, claim links, timeline), RA-05 (corroboration and coverage), MM-03 (places on entities; map view), UX-02 (journey hand-offs: Discovery idea → session; upload → Reader; approved quotes → Analyst; verified claims → Idea Lab), CR-06 (claims grouped by status), CR-05/CR-07 | P2 for best results |
-| **P4 — Extended modules** | Decide and design | MM-01 Cultural Intelligence, MM-02 Video Intelligence (transcripts with timestamp locators), Idea Lab ↔ Projects, PDF/DOCX export (CF-11), OCR (CF-12) | D-06 |
-| **Alongside** | Reliability | SR-05 (read permissions, per-project access, D-05), SR-06, SR-07, SR-08, SR-09, SR-10, SR-11, SR-12 (worker move), SR-13, UX-03–06, UX-08 | — |
-
-**Decisions needed from you before the affected work starts:**
-- **D-01:** Deep research sources: keep automatic acceptance with clear disclosure, or pause for a person to approve the shortlist?
-- **D-02:** Idea Lab: keep offering disputed claims (labelled, never as fact), or verified claims only, as `CLAUDE.md` says?
-- **D-03:** a paid web-search provider and monthly budget? Queries would go to an outside service.
-- **D-04:** approve sending a team email address to Crossref and Unpaywall (better limits and coverage)?
-- **D-05:** is per-project or per-session privacy needed now?
-- **D-06:** are Cultural Intelligence, Video Intelligence and Geographic Research in scope? Which document is the spec of record for them?
-- **D-07:** AI spend: move planning and agent tool use off the "lite" model?
-- **D-08:** a Render paid plan or separate worker for long runs?
+Replaced by §A7 (roadmap) and §A8 (decision register).
 
 ---
 
-## 11. Testing and Acceptance Plan
+## B11. Testing and Acceptance Plan
 
 **For every change:**
 - `pyflakes` on all Python folders and the offline `pytest` suite.
@@ -395,22 +742,4 @@ Each phase ends with the full test suite, the web build and browser tests passin
 10. Ideation refuses mixed or disputed-only citations for factual labels (CR-05).
 11. The real Pydantic schemas serialise for the Gemini endpoint (AI-01).
 
-**Research quality benchmark (RA-07)**, run deliberately because it costs money, never in CI:
-
-| Metric | Definition | Target (to confirm after baseline) |
-|---|---|---|
-| Source relevance | Share of proposed sources a person judges relevant | ≥ 70% |
-| Sub-question coverage | Sub-questions with ≥1 relevant source | ≥ 80% |
-| Authority mix | Share of relevant sources that are primary or scholarly (tiers 1–2) | Rising from baseline (P2) |
-| Quote yield | Verbatim quotes kept per run | ≥ 6 when full texts exist |
-| Citation validity | Brief and Copilot sentences whose citations exist and support them | 100% exist; ≥ 90% judged supporting |
-| Uncited factual sentences | Shown sentences with no valid citation | 0 |
-| Conflict recall | Known disagreements in the benchmark that the brief reports | ≥ 70% |
-| Time to brief | Start to finished brief | ≤ 10 minutes |
-| Cost per run | Recorded AI cost | Within budget D-07 |
-
-**Phase acceptance:**
-- **P0:** all P0 tests pass; logs in Render show JSON with masked secrets; row-level security confirmed on every table in Supabase; uploads survive a redeploy.
-- **P1:** baseline and post-change benchmark recorded in `eval_runs`; relevance and coverage at target, or the gap explained.
-- **P2:** each new provider has offline tests with recorded responses and a terms-of-use note in the registry; tiers shown in the UI; benchmark authority mix improves.
-- **P3:** entity and timeline features covered by service, API and browser tests; the journey from question to idea can be completed with no retyping.
+**Research quality benchmark and phase exit criteria:** see §A6 and §A7.2.

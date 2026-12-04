@@ -5,7 +5,15 @@ All notable changes to Research Room are recorded here.
 ## [Unreleased] — Product audit
 
 ### Added
-- `docs/PRODUCT_AUDIT.md`: product audit and improvement blueprint (findings, root causes, roadmap and acceptance plan), for approval. The task tracker lists the P0 items and the open decisions. No code changes.
+- `docs/PRODUCT_AUDIT.md`, for approval. No code changes.
+  - **Part A, product alignment review:**
+    - vision alignment and a full capability matrix;
+    - research agent operating spec, India-first source strategy and research quality benchmark;
+    - revised architecture on the current stack;
+    - roadmap P0–P4, with Cultural Intelligence, Video Intelligence and Geographic Research in scope;
+    - decision register.
+  - **Part B, codebase audit:** verified findings with file references.
+- The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research
 

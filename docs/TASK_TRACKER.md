@@ -174,33 +174,27 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 | After 6 | Automatic open-access full texts: a registered source's free copy is found, downloaded safely and attached as a document | Complete, live | `test_fulltext.py`, `web/e2e/studio.spec.ts` |
 | After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | Complete, merged (PR #10) | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
 
-## Product audit (2026-12-04)
+## Product audit and alignment review (2026-12-04)
 
-Full findings, root causes and roadmap: `docs/PRODUCT_AUDIT.md`. The roadmap is awaiting approval; nothing below has started.
+Full review: `docs/PRODUCT_AUDIT.md`. Part A covers vision alignment, the research agent spec, the India-first source strategy, the capability matrix, architecture, benchmark, roadmap and decisions; Part B holds the verified code findings. The roadmap is **awaiting approval**; nothing below has started.
 
-| ID | Task | Priority | Status | Acceptance criteria |
+| ID | Task | Phase | Status | Acceptance criteria |
 |---|---|---|---|---|
 | CR-01 | A contradicting link added to a supported claim returns it to review | P0 | Not started | Test: claim no longer supported; dossier lists it outside "verified" |
 | CR-02 | "Not found…" sentences can't carry uncited facts (Copilot and brief) | P0 | Not started | Bypass sentence removed in both; legitimate gap kept |
 | CR-03 | Minimum Analyst basis length; basis shown in review | P0 | Not started | One-word basis refused |
 | CR-04 | AI claim import checked in the service, by stored suggestion | P0 | Not started | Forged payload refused |
-| RA-06 | Deep research states that it accepts sources automatically (or pauses for approval, per D-01) | P0 | Not started | Panel and timeline say so |
+| RA-06 | Deep research source acceptance per D-01 (disclose, or pause for approval) | P0 | Not started | No undisclosed automatic acceptance |
 | SR-01 | Logging set up (redaction, JSON) | P0 | Not started | Secret in a log line is masked |
 | SR-02 | Row-level security on every table, by migration, checked by `ops.check` | P0 | Not started | Check passes on Supabase and a fresh database |
 | SR-03 | `FILE_STORAGE`, `SUPABASE_SECRET_KEY`, `API_CORS_ORIGINS` declared; production refuses local storage | P0 | Not started | Uploads survive a redeploy |
 | SR-04 | PostgreSQL test job in CI | P0 | Not started | CI runs the suite on Postgres |
-| RA-07 | Research quality benchmark (Scout and Deep research suites) | P1 | Not started | Baseline recorded in `eval_runs` |
-| P1–P4 | Research agent, source breadth, connections, extended modules | P1–P4 | Not started | See `docs/PRODUCT_AUDIT.md` §10–11 |
+| P1 | Foundations: benchmark and baseline, model policy, source tiers, core entity model and resolver, plan-driven research, separate worker | P1 | Not started | See `PRODUCT_AUDIT.md` §A7.2 |
+| P2 | India-first sources wave 1 (after feasibility spikes), OCR, multilingual evidence, corroboration, coverage and confidence | P2 | Not started | Benchmark P2 targets (§A6) |
+| P3 | Geographic Research, timeline and connections, Cultural Intelligence v1, access tasks and field research, journey hand-offs | P3 | Not started | Question-to-idea journey without retyping |
+| P4 | Video Intelligence, media evidence, film, music and newspaper sources, rights and clearance, Cultural Intelligence v2 | P4 | Not started | Video quotes verified by timestamp |
 
-Decisions needed (`docs/PRODUCT_AUDIT.md` §10):
-- **D-01:** Deep research: automatic source acceptance or a pause for approval.
-- **D-02:** Idea Lab: disputed claims allowed, or verified only.
-- **D-03:** paid web search.
-- **D-04:** email for Crossref and Unpaywall (CF-08).
-- **D-05:** per-project privacy (CF-15).
-- **D-06:** Cultural Intelligence, Video Intelligence and Geographic Research in scope.
-- **D-07:** AI model spend.
-- **D-08:** worker hosting.
+Open decisions: D-01 to D-18 (except D-06, settled: Cultural, Video and Geographic are in scope). Each has a recommendation in `PRODUCT_AUDIT.md` §A8.
 
 ## Original milestones
 
