@@ -20,6 +20,17 @@ All notable changes to Research Room are recorded here.
     - a cross-module integration map;
     - the evaluation spec, separating automated metrics from expert judgements;
     - a migration and compatibility plan, the final roadmap and an approval register.
+  - **Part C version 3.1:**
+    - four separate source fields;
+    - run checkpoints and three readiness levels, with story leads as a separate run;
+    - leases, fencing and attempt history;
+    - redesigned fingerprints that never merge claims;
+    - end-to-end enforcement for restricted knowledge, with a canary test;
+    - scoped visibility for entities;
+    - a deterministic evidence grade with worked examples;
+    - P0 extended (rate limits, cost cap, upload limit, configuration checks, backup and rollback);
+    - blockers and a readiness verdict.
+  - New verified findings SR-14 and SR-15.
 - The task tracker lists the P0 items, phases and open decisions.
 
 ## [Unreleased] — Deep research
