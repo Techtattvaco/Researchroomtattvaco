@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: anthropics/claude-code-action@v1
@@ -72,7 +72,7 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       MAX_ATTEMPTS: 2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
@@ -90,7 +90,7 @@ jobs:
           [ -n "$pr" ] && gh pr comment "$pr" --body "Checks still fail after $MAX_ATTEMPTS automatic fix attempts, so a person needs to look. Failing run: ${{ github.event.workflow_run.html_url }}"
           exit 0
       - if: steps.attempts.outputs.count < 2
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip

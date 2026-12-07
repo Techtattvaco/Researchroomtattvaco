@@ -30,7 +30,7 @@ jobs:
           gh label create agent-proposed -R "$REPO" --force --color c5def5 --description "Proposed by Claude; relabel agent-ready to approve"
           gh label create agent-ready -R "$REPO" --force --color 0e8a16 --description "Approved: Claude will build this"
           gh label create needs-decision -R "$REPO" --force --color d93f0b --description "Claude needs a person's answer first"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 50
       - uses: anthropics/claude-code-action@v1
