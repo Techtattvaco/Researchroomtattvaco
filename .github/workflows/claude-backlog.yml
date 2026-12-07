@@ -1,0 +1,126 @@
+# Software factory, part 2 of 4: build approved issues.
+# Every few hours on weekdays, picks the oldest open issue labelled `agent-ready` that has no
+# branch yet, implements it on `claude/issue-<number>` and opens a pull request that closes it.
+#   - At most 2 Claude pull requests are open at once, so the review queue stays small.
+#   - One issue per run.
+#   - An issue that needs a decision gets questions instead of code, and the label `needs-decision`.
+# A person reviews and merges. Claude never merges.
+#
+# How the factory works, and its one-time setup: docs/SOFTWARE_FACTORY.md
+name: Claude backlog
+
+on:
+  schedule:
+    - cron: "0 4,8,12 * * 1-5"  # 09:30, 13:30 and 17:30 IST, Monday to Friday
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "Issue number to build now (optional; otherwise the oldest agent-ready issue)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: claude-backlog
+  cancel-in-progress: false
+
+env:
+  MAX_OPEN_CLAUDE_PRS: 2
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      issue: ${{ steps.pick.outputs.issue }}
+    steps:
+      - name: Make sure the factory's labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create agent-proposed -R "$REPO" --force --color c5def5 --description "Proposed by Claude; relabel agent-ready to approve"
+          gh label create agent-ready -R "$REPO" --force --color 0e8a16 --description "Approved: Claude will build this"
+          gh label create needs-decision -R "$REPO" --force --color d93f0b --description "Claude needs a person's answer first"
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.issue }}
+        run: |
+          open=$(gh pr list -R "$REPO" --state open --json headRefName \
+                 --jq '[.[] | select(.headRefName | startswith("claude/"))] | length')
+          echo "Open Claude pull requests: $open (limit $MAX_OPEN_CLAUDE_PRS)"
+          if [ -z "$REQUESTED" ] && [ "$open" -ge "$MAX_OPEN_CLAUDE_PRS" ]; then
+            echo "Review queue is full; nothing to start."; exit 0
+          fi
+          if [ -n "$REQUESTED" ]; then
+            candidates="$REQUESTED"
+          else
+            candidates=$(gh issue list -R "$REPO" --state open --label agent-ready \
+                         --json number --jq 'sort_by(.number) | .[].number')
+          fi
+          for n in $candidates; do
+            if git ls-remote --exit-code --heads "https://github.com/$REPO" "claude/issue-$n" >/dev/null; then
+              echo "#$n already has a branch; skipping."; continue
+            fi
+            echo "Picked issue #$n"; echo "issue=$n" >> "$GITHUB_OUTPUT"; exit 0
+          done
+          echo "No agent-ready issue without a branch."
+
+  build:
+    needs: pick
+    if: needs.pick.outputs.issue != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install -r requirements.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+            ISSUE: #${{ needs.pick.outputs.issue }}
+
+            You are the build step of this repository's software factory. Read CLAUDE.md first and
+            follow it exactly. Then read the issue and its comments with `gh issue view`.
+
+            Decide first whether the issue can be built without a person's decision. Stop and ask
+            instead of building if it needs any of these: a product or design choice the issue does
+            not settle, a change to the rules in CLAUDE.md, a new secret or paid service, a live AI
+            call, a production database change by hand, or anything that would weaken the rule
+            "never confuse a compelling story with a verified historical fact". To stop: comment
+            your questions on the issue (plain English, numbered), then run
+            `gh issue edit <n> --remove-label agent-ready --add-label needs-decision`, and end.
+
+            Otherwise:
+            1. Create the branch `claude/issue-<n>` from main.
+            2. Implement the issue with tests, following CLAUDE.md (CHANGELOG.md, docs/TASK_TRACKER.md
+               where a task changes status, a migration for schema changes, a prompt version bump).
+            3. Run the checks in CLAUDE.md that apply. Never run `pytest -m live`.
+            4. Commit with a clear message, push the branch, and open a pull request with
+               `gh pr create` against main. Its body says what changed and why, how it was checked,
+               anything you could not check, and ends with "Closes #<n>".
+            5. Comment on the issue with a link to the pull request.
+            Never push to main and never merge.
+          claude_args: >-
+            --max-turns 80
+            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(python -m pyflakes:*),Bash(python -m pytest:*),Bash(pytest:*),Bash(python -m prompts.lock),Bash(git:*),Bash(npm ci),Bash(npx next typegen),Bash(npx tsc --noEmit),Bash(npx eslint src),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create:*),Bash(gh pr view:*)"

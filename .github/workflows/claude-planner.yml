@@ -1,0 +1,58 @@
+# Software factory, part 4 of 4: propose work.
+# Once a week, Claude reads the codebase, CHANGELOG.md, docs/TASK_TRACKER.md and open issues, and
+# files up to 3 new issues labelled `agent-proposed`. Like the product's own agents, it only
+# proposes: nothing is built until a person relabels an issue `agent-ready`.
+#
+# How the factory works, and its one-time setup: docs/SOFTWARE_FACTORY.md
+name: Claude planner
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"  # Monday 08:30 IST
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+  actions: read
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Make sure the factory's labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create agent-proposed -R "$REPO" --force --color c5def5 --description "Proposed by Claude; relabel agent-ready to approve"
+          gh label create agent-ready -R "$REPO" --force --color 0e8a16 --description "Approved: Claude will build this"
+          gh label create needs-decision -R "$REPO" --force --color d93f0b --description "Claude needs a person's answer first"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+
+            You plan work for this repository's software factory. Read CLAUDE.md, README.md,
+            CHANGELOG.md, docs/TASK_TRACKER.md and docs/reviews/, and list open issues with
+            `gh issue list --state open --limit 100`.
+
+            Propose at most 3 tasks, the most valuable first. Good tasks: bugs you can point to in
+            the code, gaps in tests, tracker items marked Partial, follow-ups the CHANGELOG or
+            reviews mention, and security or reliability fixes. Each must be small enough for one
+            pull request. Do not propose anything already covered by an open issue, new product
+            features nobody has asked for, or anything that weakens the rules in CLAUDE.md.
+
+            For each, run `gh issue create --label agent-proposed` with a short title and a body in
+            plain English: the problem, with file and line references; the proposed change;
+            acceptance criteria as a checklist; and how it will be tested offline.
+            If there is nothing worth proposing, create nothing.
+          claude_args: >-
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh pr list:*)"

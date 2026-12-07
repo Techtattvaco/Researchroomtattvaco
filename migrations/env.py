@@ -26,8 +26,9 @@ target_metadata = Base.metadata
 
 
 def include_object(obj, name, type_, reflected, compare_to):
-    """Ignore PostgreSQL-only trigram indexes created by migration 0009."""
-    return not (type_ == "index" and name and name.startswith("ix_trgm_"))
+    """Ignore PostgreSQL-only indexes written in raw SQL: the trigram indexes from migration 0009
+    and the pgvector index from migration 0015. The models cannot describe them."""
+    return not (type_ == "index" and name and (name.startswith("ix_trgm_") or name == "ix_embeddings_vector"))
 
 
 def _is_sqlite(url: str) -> bool:

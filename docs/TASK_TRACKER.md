@@ -173,6 +173,7 @@ Plan: the same rules, a new web app, and AI agents that propose while people dec
 | 6 | Search by meaning (pgvector), agent quality tracking, cost dashboard, CI checks on every pull request | Complete, live (search by meaning needs `EMBEDDINGS_PROVIDER=supabase` to switch on) | `web/e2e/insights.spec.ts`, `test_search_meaning.py` |
 | After 6 | Automatic open-access full texts: a registered source's free copy is found, downloaded safely and attached as a document | Complete, live | `test_fulltext.py`, `web/e2e/studio.spec.ts` |
 | After 6 | Deep research: one click from question to a cited research brief (plan, open-access sources, full texts, exact quotes, brief where every sentence cites a quote) | In review (branch `deep-research`); migration 0017 to apply before merging | `test_deep_research.py`, `web/e2e/deep-research.spec.ts`; one live run (6 quotes, 15 cited sentences) |
+| After 6 | Software factory: Claude proposes issues weekly, builds `agent-ready` issues as pull requests, reviews every pull request and repairs failing checks on its branches; people approve and merge. CI now also runs the suite on PostgreSQL with pgvector | In review (branch `factory-ci`); owner setup in `docs/SOFTWARE_FACTORY.md` | Suite on PostgreSQL 16 + pgvector locally (524 passed); workflow YAML validated |
 
 ## Original milestones
 
