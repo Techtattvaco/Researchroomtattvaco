@@ -2,6 +2,28 @@
 
 All notable changes to Research Room are recorded here.
 
+## [Unreleased] — P0 batch 3 (AI budget and rate limits)
+
+Tasks T10, T11 and T12 of the P0 plan (`docs/PRODUCT_AUDIT.md` §C8.3). **Adds migration 0020 (additive).** Apply it to Supabase, after a verified backup and after 0018 and 0019, *before* this is merged and deployed: the API refuses a database that is behind the code.
+
+### Fixed
+- **The cost cap counts every provider** (SR-07). A call to the backup provider is now priced: at its own prices (`AI_FALLBACK_INPUT_COST_PER_MILLION`, `AI_FALLBACK_OUTPUT_COST_PER_MILLION`) or, if those aren't set, at the highest configured price. Previously backup calls counted as $0. With no prices set at all, cost stays unknown, as before.
+- **Parallel AI calls can no longer push usage past the daily cap.** Each call reserves its largest possible usage before it starts, in the same locked transaction as the check, and the reservation is replaced by the actual usage when the call is recorded. A failed call releases its reservation, and a reservation left by a crash expires after 10 minutes.
+- **AI usage records now show who made the call.** The person column was never filled in before.
+
+### Added
+- **Per-person share of the daily AI budget** (D-32).
+  - Each person may use up to 40% of each daily cap (`AI_USER_DAILY_SHARE`).
+  - Beyond that, a person may borrow unused capacity while 25% of the cap stays free for others (`AI_SHARED_RESERVE`). Borrowed calls are marked in the usage log.
+  - Owners can set a person's share, with a reason and an optional expiry (`GET`/`POST /api/v1/users/{id}/ai-share`). Changes are audited. A share of 1.0 turns the share off for that person.
+- **Per-person rate limits** (D-28).
+  - At most 30 AI requests per person in any 10 minutes (`AI_REQUESTS_PER_10_MINUTES`) and 20 uploads per hour (`UPLOADS_PER_HOUR`).
+  - A refused request gets HTTP 429, a plain message saying when to try again, and a `Retry-After` header.
+  - Only one agent can run at a time in a research session, as well as one per person (as before).
+  - Work done by background jobs, automatic full-text downloads and the nightly Discovery run isn't counted.
+  - `RATE_LIMITS_ENABLED=false` turns the new limits off. The one-run-per-person rule stays on.
+- Tables `ai_budget_reservations`, `ai_budget_overrides` and `rate_limit_events`, and the column `ai_usage_logs.budget_borrowed`. Row-level security is enabled on the new tables on PostgreSQL.
+
 ## [Unreleased] — P0 batch 2 (AI claim import, job fencing, upload limit)
 
 Tasks T6, T7 and T9 of the P0 plan (`docs/PRODUCT_AUDIT.md` §C8.3). **Adds migrations 0018 and 0019 (additive).** Apply them to Supabase, after a verified backup, *before* this is merged and deployed: the API refuses a database that is behind the code.
