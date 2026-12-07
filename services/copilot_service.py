@@ -39,7 +39,7 @@ from core.logging_config import get_logger
 from core.models import Claim, CopilotMessage, Evidence, SessionSource
 from prompts.copilot import COPILOT_ANSWER, NOT_FOUND_PREFIX
 from schemas.evidence import ClaimDetail, EvidenceItem
-from services import evidence_service, llm_service, research_service
+from services import evidence_service, llm_service, rate_limit_service, research_service
 from services.copilot_grounding import CITED, NOT_FOUND, REMOVED, Sentence, SentenceStream, check
 from services.evidence_service import RuleViolation
 from services.llm_service import LLMService, StreamedText
@@ -338,6 +338,7 @@ def begin(research_session_id: int, message: str) -> Prepared:
     if len(message) > MAX_MESSAGE_CHARS:
         raise RuleViolation(f"Keep questions under {MAX_MESSAGE_CHARS:,} characters.")
     research_service.get_session(research_session_id)  # NotFoundError → 404
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     status = llm_service.ai_status()
     if status.state == "not_configured":
         raise AIConfigurationError("AI is not configured")

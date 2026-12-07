@@ -35,6 +35,7 @@ from services import evidence_service
 from services.citation_service import locator_text
 from services.llm_service import LLMService
 from services.research_service import NotFoundError, get_session
+from services import rate_limit_service
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,7 @@ def extract_claims(evidence_id: int, llm: LLMService | None = None) -> Extractio
     ev = evidence_service.get_evidence(evidence_id)
     session_id = _session_for_evidence(evidence_id)
     question = get_session(session_id).research_question if session_id else "Not specified"
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     run = (llm or LLMService()).run(
         CLAIM_EXTRACTION, operation="claim_extraction", research_session_id=session_id,
         question=question, source_title=ev.source_title,
@@ -193,6 +195,7 @@ def check_support(link_id: int, llm: LLMService | None = None) -> dict:
         claim = s.get(Claim, link.claim_id)
         claim_text, session_id, evidence_id = claim.claim_text, claim.research_session_id, link.evidence_id
     ev = evidence_service.get_evidence(evidence_id)
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     run = (llm or LLMService()).run(
         EVIDENCE_SUPPORT, operation="evidence_support", research_session_id=session_id,
         claim=claim_text, source_title=ev.source_title,

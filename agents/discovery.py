@@ -190,7 +190,7 @@ def schedule_nightly(today: date | None = None) -> tuple[int, bool]:
         return existing.id, False
     actor = discovery_account()
     with acting_as(actor):
-        run_id = create_run(DISCOVERY, goal=f"Nightly Discovery for {today.isoformat()}")
+        run_id = create_run(DISCOVERY, goal=f"Nightly Discovery for {today.isoformat()}", on_request=False)
         job_id = jobs.enqueue(NIGHTLY_JOB, run_id=run_id, dedupe_key=key, params={"date": today.isoformat()})
     if jobs.get_job(job_id).run_id != run_id:  # lost a race with another trigger: drop the spare run
         jobs.fail_run(run_id, "Another trigger already queued tonight's Discovery run.")

@@ -27,6 +27,7 @@ from prompts.research_brief import RESEARCH_BRIEF
 from services import research_service
 from services.copilot_grounding import REMOVED, check, split_units
 from services.llm_service import LLMService, StreamedText
+from services import rate_limit_service
 
 log = get_logger("brief")
 
@@ -103,6 +104,7 @@ def write_brief(research_session_id: int, run_id: int, quote_run_id: int, llm: L
     if not proposals:
         return None
     quotes = {f"Q{p.id}": _quote(p) for p in proposals}
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     detail = research_service.get_session(research_session_id)
     lines = [f"[{k}] \"{q['excerpt']}\" (source: {(q['source_title'] or '')[:160]}; {q['locator'] or 'no locator'})"
              for k, q in quotes.items()]

@@ -23,6 +23,7 @@ from prompts import RESEARCH_PLAN
 from repositories import audit_repository as audit
 from schemas.research import ResearchInput
 from services.llm_service import LLMService
+from services import rate_limit_service
 
 DEPTH_PROMPT_TEXT = {
     ResearchDepth.QUICK_SCAN: "quick scan",
@@ -166,6 +167,7 @@ def _plan_view(p: ResearchPlan) -> PlanView:
 def generate_plan(session_id: int, llm: LLMService | None = None) -> PlanView:
     """Ask the model for a plan and store it as a new, unreviewed version."""
     detail = get_session(session_id)
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     run = (llm or LLMService()).run(
         RESEARCH_PLAN,
         operation="research_plan",

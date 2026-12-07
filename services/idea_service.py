@@ -29,6 +29,7 @@ from repositories import audit_repository as audit
 from services.evidence_service import RuleViolation
 from services.llm_service import LLMService
 from services.research_service import NotFoundError, get_session
+from services import rate_limit_service
 
 OFFERED_STATUSES = (ClaimStatus.SUPPORTED.value, ClaimStatus.DISPUTED.value)
 FORMATS = [f.value for f in ProductionFormat if f != ProductionFormat.UNDECIDED]
@@ -144,6 +145,7 @@ def generate_concepts(research_session_id: int, *, formats: list[str] | None = N
     if not any(c.status == ClaimStatus.SUPPORTED.value for c in claims):
         raise RuleViolation("Verify at least one claim as supported before developing creative directions.")
     detail = get_session(research_session_id)
+    rate_limit_service.count(rate_limit_service.AI)  # P0 T12: per-person rate limit
     run = (llm or LLMService()).run(
         CREATIVE_IDEATION, operation="creative_ideation", research_session_id=research_session_id,
         question=detail.research_question, purpose=detail.purpose or "Not specified",

@@ -39,6 +39,7 @@ from schemas.evidence import MAX_EXCERPT_CHARS, EvidenceInput
 from services import evidence_service
 from services.evidence_service import RuleViolation
 from services.research_service import NotFoundError
+from services import rate_limit_service
 
 log = get_logger("document_service")
 UNINSPECTED = {AccessStatus.DISCOVERED.value, AccessStatus.METADATA_AVAILABLE.value,
@@ -113,6 +114,7 @@ def upload_document(research_session_id: int, source_id: int, filename: str, dat
     if kind is None:
         raise RuleViolation("Only PDF and DOCX files are supported (checked by file content, not name).")
 
+    rate_limit_service.count(rate_limit_service.UPLOAD)  # P0 T12: automatic full-text downloads (jobs) don't count
     digest = hashlib.sha256(data).hexdigest()
     with session_scope() as s:
         src = s.get(Source, source_id)

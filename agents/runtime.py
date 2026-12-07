@@ -173,12 +173,26 @@ class RunResult:
     tokens_used: int
 
 
+MAX_ACTIVE_RUNS_PER_PERSON = 1
+
+
 @requires("research.write")
 def create_run(agent: AgentDefinition, *, goal: str, research_session_id: int | None = None,
-               limits: Limits | None = None) -> int:
+               limits: Limits | None = None, on_request: bool = True) -> int:
+    """Create a queued run. When a person asks for it (``on_request``, outside a background
+    job), it counts as an AI request and is refused if they already have an active run or, with
+    rate limits on, if the session already has one (P0 T12, D-28). ``on_request=False`` is for
+    scheduled work such as the nightly Discovery run."""
+    from services import rate_limit_service as limits_  # services.rate_limit_service imports agents.jobs
+
     limits = limits or agent.limits
     actor = current_actor()
+    checked = on_request and actor is not None and actor.user_id is not None and not limits_.in_background_job()
     with session_scope() as s:
+        if checked:
+            limits_.count_in(s, limits_.AI)  # first: takes the write lock on SQLite
+            limits_.person_lock(s, actor.user_id)
+            _refuse_if_busy(s, actor.user_id, research_session_id)
         run = AgentRun(agent=agent.name, prompt_name=agent.template.name, prompt_version=agent.template.version,
                        prompt_hash=agent.fingerprint, goal=goal, research_session_id=research_session_id,
                        created_by=actor.user_id, max_steps=limits.max_steps, max_tokens=limits.max_tokens,
@@ -552,6 +566,23 @@ def list_runs(research_session_id: int | None = None, limit: int = 50) -> list[R
 
 
 STALE_AFTER = timedelta(minutes=10)  # a run "active" longer than this was cut off (e.g. a restart)
+
+
+def _active(s, *conditions) -> int:
+    return s.scalar(select(func.count()).select_from(AgentRun).where(
+        *conditions, AgentRun.status.in_([AgentRunStatus.QUEUED.value, AgentRunStatus.RUNNING.value]),
+        AgentRun.created_at >= _now() - STALE_AFTER)) or 0
+
+
+def _refuse_if_busy(s, user_id: int, research_session_id: int | None) -> None:
+    from config import get_settings
+
+    if _active(s, AgentRun.created_by == user_id) >= MAX_ACTIVE_RUNS_PER_PERSON:
+        raise RuleViolation("You already have an agent running. Wait for it to finish or stop it.")
+    if (research_session_id is not None and get_settings().rate_limits_enabled
+            and _active(s, AgentRun.research_session_id == research_session_id) >= 1):
+        raise RuleViolation("An agent is already running in this research session. "
+                            "Wait for it to finish, or ask the person who started it to stop it.")
 
 
 def count_active_runs(user_id: int | None) -> int:

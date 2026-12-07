@@ -30,6 +30,7 @@ from agents.scout import start_scout as start_scout_in_background
 from api.auth import current_request_actor
 from api.limits import MULTIPART_ALLOWANCE, BodySizeLimit
 from services.budget_service import BudgetRefused
+from services.rate_limit_service import RateLimited
 from api.discovery import router as discovery_router
 from api.insights import router as insights_router
 from api.documents import router as documents_router
@@ -59,7 +60,7 @@ log = get_logger("api")
 
 API_VERSION = "0.1.0"
 PREFIX = "/api/v1"
-MAX_ACTIVE_RUNS_PER_PERSON = 1
+MAX_ACTIVE_RUNS_PER_PERSON = runtime.MAX_ACTIVE_RUNS_PER_PERSON  # enforced in runtime.create_run
 EVENTS_POLL_SECONDS = 1.0
 EVENTS_HEARTBEAT_SECONDS = 15.0
 EVENTS_MAX_SECONDS = 600  # a run is cut off well before this (Scout: 90 s)
@@ -137,6 +138,7 @@ ERROR_STATUS: list[tuple[type[Exception], int]] = [
     (NotFoundError, 404),
     (RuleViolation, 422),
     (BudgetRefused, 422),
+    (RateLimited, 429),
     (AIBudgetExceededError, 429),
     (AIRateLimitError, 429),
     (AIConfigurationError, 503),
@@ -152,7 +154,10 @@ def _register_errors(app: FastAPI) -> None:
         for cls, status in ERROR_STATUS:
             if isinstance(exc, cls):
                 message = getattr(exc, "user_message", None) or "Request failed."
-                return JSONResponse({"error": exc.__class__.__name__, "message": message}, status_code=status)
+                retry = getattr(exc, "retry_after_seconds", None)
+                headers = {"Retry-After": str(retry)} if retry else None
+                return JSONResponse({"error": exc.__class__.__name__, "message": message}, status_code=status,
+                                    headers=headers)
         return JSONResponse({"error": "InternalError", "message": "Something went wrong."}, status_code=500)
 
     async def invalid(request: Request, exc: ValidationError) -> JSONResponse:
